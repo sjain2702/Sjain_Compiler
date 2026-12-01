@@ -5,6 +5,9 @@
  * Student : Shlok Jain
  * Course  : CSC-4510
  *
+ * Error Recovery phase: grammar-based FIRST/FOLLOW synchronization,
+ * EOF-safe token advancement, and construct context restoration.
+ * AI-assisted implementation; review and attribution per course syllabus.
  * Description of modifications (Semantic Analysis phase):
  *   Semantic checking is performed during parsing ("syntax-directed").  Each
  *   expression parse function leaves the type of the expression it parsed in
@@ -18,6 +21,8 @@
 #include "scanner.h"
 #include "id_table.h"
 #include <vector>
+#include <initializer_list>
+#include <set>
 
 class parser {
 private:
@@ -70,10 +75,22 @@ private:
 	 bool have(symbol::symbol_type s) const;
 	 void advance();
 	 void expect(symbol::symbol_type s);
-	 [[noreturn]] void syntax_error(const string& expected);
+	 void syntax_error(const string& expected);
 	 bool is_type_start() const;
 	 bool is_statement_start() const;
 	 bool is_expression_start() const;
+
+	 // Scheme 2: FIRST permits retry; FOLLOW is left for the caller.
+	 using token_set = std::set<symbol::symbol_type>;
+	 struct abandon_construct {};
+	 static const token_set statement_first, statement_follow, declaration_first, declaration_follow, primary_first, primary_follow;
+	 bool test_and_skip(const token_set& first, const token_set& follow, const string& expected, bool report = true);
+	 token* last_syntax_token = nullptr;
+	 unsigned syntax_count = 0;
+	 bool defer_semantics = false;
+	 std::vector<std::pair<token*, int>> deferred_semantics;
+	 void parse_checked_simple_statement();
+	 void restore_context(int scope, size_t routine_depth, int loops);
 
 	 // Grammar productions
 	 void parse_block(token* block_name);
