@@ -1,0 +1,25 @@
+81 Identifier not previously declared.
+82 Identifier declared multiple times in same block.
+85 Identifier is not assignable. Must be a variable or reference parameter.
+87 Type of expression does not match function return type.
+88 Return statement only valid in a procedure or a function.
+89 Exit statement is only valid inside a loop.
+90 Identifier must be a procedure name in this context.
+91 Identifier illegal in this context.
+93 LHS and RHS of assignment are not type compatible.
+97 Number of actual and formal parameters does not match.
+98 Actual and formal parameter types do not match.
+99 Actual and formal parameter kinds do not match.
+102 Expression must be of type integer.
+103 Boolean expression expected.
+104 Ranges of integers only are permitted.
+107 Identifier must match name of the block.
+109 Functions must have at least 1 return statement.
+110 Expected value for constant declaration.
+111 Constant expression does not match type declaration.
+114 Types of expressions must match.
+115 Both expressions must be strings.
+116 Arithmetic expression expected.
+119 Integer expression expected.
+121 Function call expected.
+123 Functions can only have value parameters.
