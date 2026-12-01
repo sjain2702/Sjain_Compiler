@@ -1,0 +1,8 @@
+-- Shlok Jain, CSC-4510: Check integer and real bases with integer exponents.
+program exponenttest is
+  x: integer;
+  y: real;
+begin
+  x := 2 ** 3;
+  y := 2.5 ** 3;
+end exponenttest;
