@@ -10,6 +10,7 @@
  * Student : Shlok Jain
  * Course  : CSC-4510
  *
+ * Error Recovery phase: distinguish normal scope exit from abandoned constructs.
  * Description of modifications:
  *   Implements the symbol table as an array of BSTs (one BST per scope
  *   level), with insertion, outward-searching lookup, scope entry/exit,
@@ -47,9 +48,9 @@ void id_table::enter_scope() {
 // BEFORE the identifiers of the scope are removed, so we print first (all
 // active levels 0..current_scope, including the one being exited), then
 // free the BST for that level and decrement current_scope.
-void id_table::exit_scope() {
+void id_table::exit_scope(bool normal_exit) {
 	if (current_scope < 0) return;
-	print_active_scopes("EXITING SCOPE LEVEL " + to_string(current_scope));
+	if (normal_exit) print_active_scopes("EXITING SCOPE LEVEL " + to_string(current_scope));
 	free_tree(roots[current_scope]);
 	roots[current_scope] = nullptr;
 	--current_scope;

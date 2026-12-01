@@ -10,6 +10,7 @@
  * Student : Shlok Jain
  * Course  : CSC-4510
  *
+ * Error Recovery phase: allow abnormal scope cleanup without a normal-exit dump.
  * Description of modifications:
  *   The identifier table is implemented as an ARRAY OF BINARY SEARCH
  *   TREES.  roots[k] is the root of the BST holding every identifier
@@ -78,7 +79,7 @@ public:
 
 	void dump_id_table(bool dump_all = true);   // dump_all: every active level; false: current level only
 	void enter_scope();
-	void exit_scope();                          // prints the table, then removes the scope
+	void exit_scope(bool normal_exit = true);   // prints on normal exit, then removes the scope
 	int scope_level() const;
 	bool insert(const string& name, lille_type type, lille_kind kind, int line, int position, const string& value = "");
 	bool contains(const string& name) const;
