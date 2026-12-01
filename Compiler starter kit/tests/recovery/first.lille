@@ -1,0 +1,7 @@
+-- Shlok Jain, CSC-4510: recover to FIRST(primary).
+program recoverfirst is
+  x : integer;
+begin
+  x := : 2;
+  writeln x;
+end recoverfirst;

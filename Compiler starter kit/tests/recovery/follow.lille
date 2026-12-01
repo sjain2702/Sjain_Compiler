@@ -1,0 +1,8 @@
+-- Shlok Jain, CSC-4510: preserve semicolon in FOLLOW(primary).
+program recoverfollow is
+  x : integer;
+begin
+  x := 1 + ;
+  x := 3;
+  writeln x;
+end recoverfollow;

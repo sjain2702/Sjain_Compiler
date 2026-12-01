@@ -1,0 +1,8 @@
+-- Shlok Jain, CSC-4510: a damaged assignment and a later independent semantic error.
+program mixed is
+  x : integer;
+begin
+  x := 1 + ;
+  x := "wrong type";
+  writeln x;
+end mixed;

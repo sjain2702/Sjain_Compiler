@@ -1,0 +1,5 @@
+-- Shlok Jain, CSC-4510: incomplete expression at EOF.
+program earlyend is
+  x : integer;
+begin
+  x := 1 +

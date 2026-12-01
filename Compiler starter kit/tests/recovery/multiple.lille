@@ -1,0 +1,10 @@
+-- Shlok Jain, CSC-4510: independent syntax errors with valid statements between.
+program multiple is
+  x : integer;
+begin
+  x := : 2;
+  writeln x;
+  x := 1 + ;
+  x := 3;
+  writeln x;
+end multiple;
