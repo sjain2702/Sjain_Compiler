@@ -1,0 +1,7 @@
+-- EXPECT: 119
+-- Shlok Jain, CSC-4510: Reject a real exponent.
+program exponenttest is
+  x: real;
+begin
+  x := 2 ** 2.5;
+end exponenttest;
