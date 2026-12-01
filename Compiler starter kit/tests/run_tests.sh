@@ -1,5 +1,5 @@
 #!/bin/sh
-# run_tests.sh - regression tests for the scanner, parser and semantic analyser.
+# run_tests.sh - regression tests for scanner, parser, semantics and Scheme 2 recovery.
 # Student : Shlok Jain   Course : CSC-4510
 #
 #   1. Lexical regression checks (original tests).
@@ -53,5 +53,21 @@ names=$(printf '%s\n' "$last_l1" | awk '/^Scope level 1/{f=1;next} /^Scope level
 sorted=$(printf '%s\n' "$names" | sort)
 [ "$names" = "$sorted" ] || bad "BST inorder traversal not alphabetical"
 echo "symbol table output checked"
+
+# ---- 5. Scheme 2: both recovery paths, multiple errors, EOF, mixed errors ----
+for case_name in first follow multiple eof mixed; do
+    # Python supplies a portable watchdog (including macOS, which lacks timeout).
+    out=$(python3 -c 'import subprocess,sys; p=subprocess.run(["./compiler",sys.argv[1]],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=5); print(p.stdout)' "tests/recovery/$case_name.lille" 2>&1)
+    case "$case_name" in multiple|mixed) expected=2 ;; *) expected=1 ;; esac
+    printf '%s\n' "$out" | grep -q " $expected errors found" || bad "$case_name : expected $expected errors and completion"
+    case "$case_name" in
+        first) printf '%s\n' "$out" | grep -q 'found Colon_sym' || bad "FIRST diagnostic" ;;
+        follow) printf '%s\n' "$out" | grep -q 'found Semicolon_sym' || bad "FOLLOW diagnostic" ;;
+        multiple) [ "$(printf '%s\n' "$out" | grep -c 'Syntax error:')" -eq 2 ] || bad "multiple independent syntax errors" ;;
+        eof) printf '%s\n' "$out" | grep -q 'found End_of_program' || bad "EOF diagnostic" ;;
+        mixed) printf '%s\n' "$out" | grep -q 'Error #93' || bad "later independent semantic error" ;;
+    esac
+done
+echo "Scheme 2 recovery regressions checked"
 
 if [ "$fail" -eq 0 ]; then echo "ALL TESTS PASSED"; else echo "$fail TEST(S) FAILED"; exit 1; fi
