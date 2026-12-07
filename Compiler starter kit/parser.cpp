@@ -52,8 +52,14 @@ void parser::parse_checked_simple_statement() {
     unsigned before = syntax_count;
     deferred_semantics.clear();
     defer_semantics = true;
-    try { parse_simple_statement(); }
-    catch (...) { defer_semantics = false; deferred_semantics.clear(); throw; }
+    try {
+        parse_simple_statement();
+        expect(S::semicolon_sym);
+    } catch (...) {
+        defer_semantics = false;
+        deferred_semantics.clear();
+        throw;
+    }
     defer_semantics = false;
     if (syntax_count == before)
         for (const auto& diagnostic : deferred_semantics) errors->flag_semantic(diagnostic.first, diagnostic.second);
@@ -419,7 +425,7 @@ void parser::parse_statement_list() {
         if (!test_and_skip(statement_first, statement_follow, "expected a statement")) return;
         token* before = current;
         int scope = ids->scope_level(); size_t depth = return_types.size(); int loops = loop_depth;
-        try { parse_statement(); expect(S::semicolon_sym); }
+        try { parse_statement(); }
         catch (const abandon_construct&) {
             restore_context(scope, depth, loops);
             if (current == before) advance();
@@ -435,7 +441,11 @@ void parser::parse_statement() {
 	else if (have(symbol::loop_sym)) parse_loop_statement();
 	else if (have(symbol::for_sym)) parse_for_statement();
 	else if (have(symbol::while_sym)) parse_while_statement();
-	else parse_checked_simple_statement();
+	else {
+		parse_checked_simple_statement();
+		return;
+	}
+	expect(S::semicolon_sym);
 }
 
 void parser::parse_simple_statement() {
