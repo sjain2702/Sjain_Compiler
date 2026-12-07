@@ -518,8 +518,15 @@ void parser::parse_simple_statement() {
 		bool writeln = have(symbol::writeln_sym); advance();
 		bool paren = have(symbol::left_paren_sym); if (paren) advance();
 		if (!writeln || (paren && !have(symbol::right_paren_sym)) || (!paren && is_expression_start())) {
-			parse_expression();
-			while (have(symbol::comma_sym)) { advance(); parse_expression(); }
+			for (;;) {
+				token* item = current;
+				parse_expression();
+				if (last_expr_type != lille_type::type_unknown &&
+				    last_expr_type != lille_type::type_string && !is_numeric(last_expr_type))
+					semantic_error(item, 84);
+				if (!have(symbol::comma_sym)) break;
+				advance();
+			}
 		}
 		if (paren) expect(symbol::right_paren_sym);
 	} else if (have(symbol::null_sym)) advance();
