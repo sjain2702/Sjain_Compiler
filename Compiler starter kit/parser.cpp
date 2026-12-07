@@ -12,6 +12,7 @@
  * construct; a misspelled type name is skipped; routines and variables with
  * a damaged declaration stay declared, so their later uses do not produce
  * false "not declared" errors.
+ * Code Generation: comparing two strings is now error 128 (lille type rules).
  * Code Generation: pragma trace(v) / debug(on) make every assignment to or
  * READ into a traced variable print "trace: V = value" (gen_trace).
  * Completed Compiler (lille handout): eof is a BOOLEAN primary; "return;" is
@@ -1204,10 +1205,11 @@ void parser::parse_expression() {
 		auto lhs = last_expr_type; token* op = current; const auto relop = current->get_sym(); advance(); parse_simple_expression();
 		// Operands must have matching types (an integer may be compared with a real).
 		if (!compatible(lhs, last_expr_type) && !compatible(last_expr_type, lhs)) semantic_error(op, 114);
-		// Lille allows comparing two strings, but the PAL machine cannot: warn now
-		// rather than let the program fail when it runs.
-		if (lhs == lille_type::type_string && last_expr_type == lille_type::type_string)
-			cerr << "Warning (line " << op->get_line_number() << "): the PAL machine cannot compare strings; this comparison will fail when the program runs." << endl;
+		// The lille type rules give relational operators only ARITH or BOOLEAN
+		// operands ("<simple_expr> : ARITH <relop> <simple_expr> : ARITH" and the
+		// same for BOOLEAN), so comparing two strings is an error (#128). The PAL
+		// machine could not run it either: its comparisons reject strings.
+		else if (lhs == lille_type::type_string && last_expr_type == lille_type::type_string) semantic_error(op, 128);
 		gen_numeric_operands(lhs, last_expr_type);
 		switch (relop) {
 		case symbol::equals_sym: gen->emit_opr(code_gen::op_eq, "Compare: =."); break;

@@ -10,6 +10,9 @@
  * Reports lexical, syntax, and semantic errors with full messages and source locations.
  * Error Recovery phase: added message 127 so a missing exponent sign (12E3)
  * is reported as exactly that, not as missing exponent digits.
+ * Code Generation phase: added message 128; the lille type rules allow
+ * relational operators only on ARITH and BOOLEAN operands, so two strings
+ * cannot be compared (and the PAL machine cannot compare them either).
  * Completed Compiler: pragma error_limit(n) aborts compilation after n errors,
  * and generate_listing() writes the numbered source with its errors (-l flag).
  */
@@ -220,6 +223,7 @@ void error_handler::initialize_error_messages()
 	error_message[126] = "Only constants may have declaration initializers.";
 	error_message[125] = "Empty string literals are not allowed in Lille.";
 	error_message[127] = "Exponent must have an explicit sign (+ or -) after E.";
+	error_message[128] = "Strings cannot be compared; relational operators need integer, real or boolean operands.";
 
 }
 
