@@ -1,0 +1,9 @@
+while: 1 + 2 + 3 + 4 + 5 = 15
+loop: first multiple of 3 above 10 is 12
+for 3 .. 7: 3 4 5 6 7
+for reverse: 7 6 5 4 3
+1 2 3 
+2 4 6 
+3 6 9 
+exit from for: 1 2 3 4
+odd numbers up to 5000: 2500

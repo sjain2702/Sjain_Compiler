@@ -1,0 +1,58 @@
+-- Shlok Jain, CSC-4510, Code Generation test 5: functions.
+-- Recursion, a function with no parameters, a REAL function returning an
+-- integer expression, mixed integer/real arguments, nested calls, a function
+-- using a variable of the main program, and RETURN from inside a loop.
+program functions is
+  scale : integer;
+
+  function fact(n : value integer) return integer is
+  begin
+    if n <= 1 then
+      return 1;
+    end if;
+    return n * fact(n - 1);
+  end fact;
+
+  function fib(n : value integer) return integer is
+  begin
+    if n < 2 then return n; end if;
+    return fib(n - 1) + fib(n - 2);
+  end fib;
+
+  function average(x : value real; y : value real) return real is
+  begin
+    return (x + y) / 2;
+  end average;
+
+  function whole(n : value integer) return real is
+  begin
+    return n * scale;
+  end whole;
+
+  function answer return integer is
+  begin
+    return 42;
+  end answer;
+
+  function first_square_above(limit : value integer) return integer is
+    i : integer;
+  begin
+    i := 1;
+    loop
+      if i * i > limit then
+        return i * i;
+      end if;
+      i := i + 1;
+    end loop;
+  end first_square_above;
+
+begin
+  scale := 3;
+  writeln "fact(6) = ", fact(6);
+  writeln "fib(15) = ", fib(15);
+  writeln "average(3, 4.5) = ", average(3, 4.5);
+  writeln "whole(5) = ", whole(5);
+  writeln "answer = ", answer;
+  writeln "fact(fact(3)) = ", fact(fact(3));
+  writeln "first square above 50 = ", first_square_above(50);
+end functions;

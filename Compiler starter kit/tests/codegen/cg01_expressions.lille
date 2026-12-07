@@ -1,0 +1,32 @@
+-- Shlok Jain, CSC-4510, Code Generation test 1: expressions and assignment.
+-- Integer and real arithmetic, precedence, unary minus, **, mixed integer/real
+-- operands, constants, string concatenation and the predefined functions.
+program expressions is
+  limit : constant integer := 10;
+  half : constant real := 0.5;
+  title : constant string := "Results";
+  i, j : integer;
+  r : real;
+  s : string;
+begin
+  writeln title;
+  i := 2 + 3 * 4;
+  writeln "2 + 3 * 4 = ", i;
+  i := (2 + 3) * 4;
+  writeln "(2 + 3) * 4 = ", i;
+  j := limit - i / 3;
+  writeln "limit - i / 3 = ", j;
+  i := -j + 2 ** 5;
+  writeln "-j + 2 ** 5 = ", i;
+  r := i;
+  writeln "integer stored in a real: ", r;
+  r := r * half + 1;
+  writeln "r * half + 1 = ", r;
+  r := 1.5 ** 2;
+  writeln "1.5 ** 2 = ", r;
+  i := real2int(r * 2.0);
+  writeln "real2int(r * 2.0) = ", i;
+  s := "i is " & int2string(i) & ", r is " & real2string(r);
+  writeln s;
+  writeln "int2real(7) / 2.0 = ", int2real(7) / 2.0;
+end expressions;

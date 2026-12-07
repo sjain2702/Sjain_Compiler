@@ -1,0 +1,72 @@
+-- Shlok Jain, CSC-4510, Code Generation test 4: procedures and parameters.
+-- VALUE and REF parameters, a nested procedure that uses its enclosing
+-- procedure's variables (level difference 1) and the main program's
+-- variables (level difference 2), a REF parameter passed on to another REF
+-- parameter, READ into a REF parameter, and RETURN from a procedure.
+program procedures is
+  a, b, calls : integer;
+
+  procedure count is
+  begin
+    calls := calls + 1;
+  end count;
+
+  procedure swap(x : ref integer; y : ref integer) is
+    t : integer;
+  begin
+    count;
+    t := x;
+    x := y;
+    y := t;
+  end swap;
+
+  procedure order(x : ref integer; y : ref integer) is
+  begin
+    count;
+    if x > y then
+      swap(x, y);
+    end if;
+  end order;
+
+  procedure outer(n : value integer) is
+    local : integer;
+    procedure inner(step : value integer) is
+    begin
+      local := local + step;
+      calls := calls + 1;
+    end inner;
+  begin
+    local := n;
+    inner(10);
+    inner(100);
+    n := n + 1;
+    writeln "outer: local = ", local, ", its own copy of n = ", n;
+  end outer;
+
+  procedure get(v : ref integer) is
+  begin
+    read v;
+  end get;
+
+  procedure early(n : value integer) is
+  begin
+    if n < 0 then
+      writeln "early: negative, returning";
+      return;
+    end if;
+    writeln "early: ", n;
+  end early;
+
+begin
+  calls := 0;
+  get(a);
+  get(b);
+  writeln "read a = ", a, ", b = ", b;
+  order(a, b);
+  writeln "after order: a = ", a, ", b = ", b;
+  outer(a);
+  writeln "a is still ", a;
+  early(-1);
+  early(5);
+  writeln "procedure calls counted: ", calls;
+end procedures;

@@ -1,0 +1,7 @@
+read a = 9, b = 4
+after order: a = 4, b = 9
+outer: local = 114, its own copy of n = 5
+a is still 4
+early: negative, returning
+early: 5
+procedure calls counted: 4

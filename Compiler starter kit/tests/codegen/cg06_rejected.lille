@@ -1,0 +1,10 @@
+-- Shlok Jain, CSC-4510, Code Generation test 6: an invalid program.
+-- It has a semantic error (a string assigned to an integer), so the compiler
+-- reports it and must NOT write a PAL file.
+program rejected is
+  n : integer;
+begin
+  n := 5;
+  n := "five";
+  writeln n;
+end rejected;

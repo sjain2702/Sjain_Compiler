@@ -1,0 +1,7 @@
+fact(6) = 720
+fib(15) = 610
+average(3, 4.5) = 3.75
+whole(5) = 15
+answer = 42
+fact(fact(3)) = 720
+first square above 50 = 64

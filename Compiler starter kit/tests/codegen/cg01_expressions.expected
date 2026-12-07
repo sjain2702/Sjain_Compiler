@@ -1,0 +1,11 @@
+Results
+2 + 3 * 4 = 14
+(2 + 3) * 4 = 20
+limit - i / 3 = 4
+-j + 2 ** 5 = 28
+integer stored in a real: 28
+r * half + 1 = 15
+1.5 ** 2 = 2.25
+real2int(r * 2.0) = 4
+i is 4, r is 2.250000
+int2real(7) / 2.0 = 3.5
