@@ -8,6 +8,8 @@
  * Student: Shlok Jain
  * Course: CSC-4510
  * Reports lexical, syntax, and semantic errors with full messages and source locations.
+ * Error Recovery phase: added message 127 so a missing exponent sign (12E3)
+ * is reported as exactly that, not as missing exponent digits.
  */
 
 
@@ -215,6 +217,7 @@ void error_handler::initialize_error_messages()
 	error_message[124] = "Unexpected token for Lille grammar.";
 	error_message[126] = "Only constants may have declaration initializers.";
 	error_message[125] = "Empty string literals are not allowed in Lille.";
+	error_message[127] = "Exponent must have an explicit sign (+ or -) after E.";
 
 }
 
