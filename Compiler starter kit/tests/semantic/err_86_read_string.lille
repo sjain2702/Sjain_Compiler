@@ -1,0 +1,6 @@
+-- EXPECT: 86
+program t is
+  s: string;
+begin
+  read s;
+end t;
