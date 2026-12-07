@@ -236,8 +236,8 @@ make
 
 ### Known limitations of code generation
 
-* PAL strings are delimited by single quotes and cannot contain one, so a `'` in a Lille string is replaced by a backquote (the compiler prints a warning).
-* The PAL machine compares only integers, reals and booleans. Comparing two strings is legal Lille, so it compiles, but the compiler prints a warning and the comparison stops the PAL program with a run-time error.
+* PAL strings are delimited by single quotes, and pal.pdf states that a single quote inside a string is not permitted; the PAL machine has no escape for it. A `'` in a Lille string (legal in Lille) is therefore printed as a backquote, and the compiler prints a warning naming the string. This is the only case where the output can differ from the Lille program.
+* Comparing two strings is rejected as semantic error 128. The lille type rules allow relational operators only on ARITH or BOOLEAN operands, and the PAL machine's comparisons reject strings too, so no program that compiles can fail on a string comparison when it runs.
 * An integer raised to a negative power uses integer division (`2 ** -2` is `1 / 4` = 0).
 * `and` and `or` evaluate both operands (no short-circuit evaluation).
 * `eof` becomes true only once the PAL machine has tried to read past the end of the input. A `while not eof loop read x; ... end loop` therefore works when the input does not end with a newline; with a final newline the last value is processed twice.
