@@ -1,13 +1,19 @@
--- EXPECTED: 10 errors (one per bad number, lines 3 to 12), all reported at the start of the number.
-program badnum is begin
-  a := 3.;               -- 63 digits needed after the period
-  b := 5E;               -- 64 digits needed after E
-  c := 5E+;              -- 64
-  d := 1.5E;             -- 64
-  e := 5E-2;             -- 67 integer cannot have a negative exponent
-  f := 1E1234;           -- 65 too many exponent digits
-  g := 99999999999;      -- 68 integer too large
-  h := 2147483648;       -- 68 one more than the largest integer
-  i := 1.0E999;          -- 66 real too large
-  j := 12.x;             -- 63
+-- EXPECTED: 12 lexical errors, exactly one per line from line 7 to line 18,
+-- each reported at the start of the number, and NO syntax or semantic errors.
+-- Shlok Jain, CSC-4510: bad numeric literals, one per WRITELN so that nothing
+-- else in the program can add an error. The number after -- is the error code.
+program badnum is
+begin
+  writeln 3.;                   -- 63 digits needed after the period
+  writeln 5E;                   -- 64 digits needed after E
+  writeln 5E+;                  -- 64 digits needed after the sign
+  writeln 1.5E;                 -- 64 digits needed after E
+  writeln 12E3;                 -- 127 exponent needs an explicit + or - sign
+  writeln 1.5E2;                -- 127 exponent needs an explicit + or - sign
+  writeln 5E-2;                 -- 67 an integer cannot have a negative exponent
+  writeln 99999999999;          -- 68 integer too large
+  writeln 2147483648;           -- 68 one more than the largest integer
+  writeln 1E+1234;              -- 68 long exponents are legal, but this value is too large
+  writeln 1.0E+999;             -- 66 real too large
+  writeln 12.34.56;             -- 66 two periods in one number (not a range symbol)
 end badnum;
