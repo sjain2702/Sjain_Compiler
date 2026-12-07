@@ -170,6 +170,8 @@ void parser::expect(symbol::symbol_type s) {
     case S::then_sym: follow = statement_first; break;
     case S::right_paren_sym: follow = primary_follow; follow.insert(S::is_sym); follow.insert(S::return_sym); break;
     case S::colon_sym: follow = {S::constant_sym,S::integer_sym,S::real_sym,S::string_sym,S::boolean_sym,S::value_sym,S::ref_sym}; break;
+    // Missing IS after a header: a declaration or BEGIN starts the block.
+    case S::is_sym: follow = declaration_first; follow.insert(S::begin_sym); break;
     default: throw abandon_construct{};
     }
     follow.erase(s);
@@ -281,13 +283,15 @@ void parser::parse_declaration() {
 			parse_type();
 			result = declared_type;
 		}
+		const bool header_ok_before_is = syntax_count == before_header;
 		expect(symbol::is_sym);
 
 		// A valid header is visible during the body so recursion can resolve
 		// the routine and check its signature.
 		const string name = routine->get_identifier_value();
 		const int enclosing_scope = ids->scope_level();
-		const bool valid_header = syntax_count == before_header;
+		// A missing IS alone does not invalidate an otherwise complete header.
+		const bool valid_header = header_ok_before_is;
 		const bool inserted = valid_header &&
 			ids->insert(name, lille_type(function ? lille_type::type_func : lille_type::type_proc),
 			            lille_kind(lille_kind::unknown), routine->get_line_number(), routine->get_pos_on_line());
@@ -352,7 +356,10 @@ void parser::parse_declaration() {
 
 	token* terminator = current;
 	expect(symbol::semicolon_sym);
-	if (syntax_count != before) return;
+	// Keep a damaged declaration's names when its type was recovered, so
+	// later uses do not report "not declared"; skip its value checks.
+	const bool damaged = syntax_count != before;
+	if (damaged && declared_type == lille_type::type_unknown) return;
 
 	// Add names only after parsing the declaration. A duplicate must leave
 	// the original entry and its initializer intact.
@@ -365,6 +372,7 @@ void parser::parse_declaration() {
 		}
 		if (literal && is_constant) ids->set_value(name->get_identifier_value(), value);
 	}
+	if (damaged) return;
 
 	if (literal) {
 		if (!is_constant) semantic_error(initializer, 126);
