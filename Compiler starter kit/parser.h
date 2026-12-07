@@ -80,6 +80,8 @@ private:
 	 void gen_convert(lille_type::lille_ty from, lille_type::lille_ty to);      // integer -> real when needed
 	 void gen_numeric_operands(lille_type::lille_ty lhs, lille_type::lille_ty rhs); // make both operands the same type
 	 void gen_literal(token* tok);
+	 void gen_power(lille_type::lille_ty base);                                 // ** that allows a negative exponent
+	 void gen_odd();                                                            // ODD that is right for negative numbers
 	 void patch_loop_exits();
 
 	 // Declaration bookkeeping

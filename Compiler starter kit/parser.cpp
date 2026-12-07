@@ -253,6 +253,48 @@ void parser::gen_literal(token* tok) {
 	}
 }
 
+// x ** e with an exponent that may be negative. Stack on entry: x, e.
+//          OPR 23 ; LCI 0 ; OPR 12          (e < 0 ?)
+//          JIF positive ; drop
+//          OPR 2 ; OPR 7                    (x ** -e)
+//          load 1 ; swap ; OPR 6 ; JMP done (1 / (x ** -e))
+// positive: drop ; OPR 7
+// done:
+// For an integer base this is integer division, like any Lille integer "/".
+void parser::gen_power(lille_type::lille_ty base) {
+	gen->emit_opr(code_gen::op_dup, "Copy the exponent.");
+	gen->emit("LCI", 0, 0, "Load 0.");
+	gen->emit_opr(code_gen::op_lt, "Is the exponent negative?");
+	const int positive = gen->emit("JIF", 0, 0, "No: ordinary power.");
+	gen->emit_opr(code_gen::op_drop, "Drop the test.");
+	gen->emit_opr(code_gen::op_negate, "Make the exponent positive.");
+	gen->emit_opr(code_gen::op_power, "Exponentiation.");
+	if (base == lille_type::type_real) gen->emit_real(1.0, "Load 1.0.");
+	else gen->emit("LCI", 0, 1, "Load 1.");
+	gen->emit_opr(code_gen::op_swap, "1 below the power.");
+	gen->emit_opr(code_gen::op_div, "1 / (x ** -e).");
+	const int done = gen->emit("JMP", 0, 0, "Skip the ordinary power.");
+	gen->patch(positive, gen->next_address());
+	gen->emit_opr(code_gen::op_drop, "Drop the test.");
+	gen->emit_opr(code_gen::op_power, "Exponentiation.");
+	gen->patch(done, gen->next_address());
+}
+
+// ODD n. PAL's OPR 9 tests n % 2 == 1, which is false for every negative n.
+// So first reduce n to its remainder r = n - (n / 2) * 2 (-1, 0 or 1) and
+// square it (0 or 1): r * r is odd exactly when n is odd.
+void parser::gen_odd() {
+	gen->emit_opr(code_gen::op_dup, "ODD: copy n.");
+	gen->emit("LCI", 0, 2, "Load 2.");
+	gen->emit_opr(code_gen::op_div, "n / 2.");
+	gen->emit("LCI", 0, 2, "Load 2.");
+	gen->emit_opr(code_gen::op_mul, "(n / 2) * 2.");
+	gen->emit_opr(code_gen::op_sub, "Remainder r = n - (n / 2) * 2.");
+	gen->emit_opr(code_gen::op_dup, "Copy r.");
+	gen->emit_opr(code_gen::op_mul, "r * r is 0 or 1.");
+	gen->emit_opr(code_gen::op_odd, "ODD.");
+}
+
 // Every EXIT of the innermost loop jumps to the next instruction.
 void parser::patch_loop_exits() {
 	if (loop_exits.empty()) return;
@@ -1131,6 +1173,10 @@ void parser::parse_expression() {
 		auto lhs = last_expr_type; token* op = current; const auto relop = current->get_sym(); advance(); parse_simple_expression();
 		// Operands must have matching types (an integer may be compared with a real).
 		if (!compatible(lhs, last_expr_type) && !compatible(last_expr_type, lhs)) semantic_error(op, 114);
+		// Lille allows comparing two strings, but the PAL machine cannot: warn now
+		// rather than let the program fail when it runs.
+		if (lhs == lille_type::type_string && last_expr_type == lille_type::type_string)
+			cerr << "Warning (line " << op->get_line_number() << "): the PAL machine cannot compare strings; this comparison will fail when the program runs." << endl;
 		gen_numeric_operands(lhs, last_expr_type);
 		switch (relop) {
 		case symbol::equals_sym: gen->emit_opr(code_gen::op_eq, "Compare: =."); break;
@@ -1231,14 +1277,20 @@ void parser::parse_factor() {
 	}
 	parse_primary();
 	if (have(symbol::power_sym)) {
-		token* op = current; auto lhs = last_expr_type; advance(); parse_primary();
+		token* op = current; auto lhs = last_expr_type; advance();
+		token* exponent = current;
+		parse_primary();
 		// Unlike other arithmetic operators, ** requires an integer exponent.
 		if (lhs == lille_type::type_unknown || last_expr_type == lille_type::type_unknown)
 			last_expr_type = lille_type::type_unknown;
 		else if (!is_numeric(lhs)) { semantic_error(op, 116); last_expr_type = lille_type::type_unknown; }
 		else if (last_expr_type != lille_type::type_integer) { semantic_error(op, 119); last_expr_type = lille_type::type_unknown; }
 		else last_expr_type = lhs;
-		gen->emit_opr(code_gen::op_power, "Exponentiation.");
+		// PAL: OPR 7 treats a negative exponent like 1 (it returns the base),
+		// so x ** e is generated as  if e < 0 then 1 / (x ** -e) else x ** e.
+		// A literal exponent can never be negative, so it needs no test.
+		if (exponent->get_sym() == symbol::integer) gen->emit_opr(code_gen::op_power, "Exponentiation.");
+		else gen_power(lhs);
 		last_expr_lvalue = false;
 	}
 }
@@ -1260,7 +1312,7 @@ void parser::parse_primary() {
 		if (op == symbol::not_sym && last_expr_type != lille_type::type_boolean && last_expr_type != lille_type::type_unknown) semantic_error(unary, 103);
 		else if (op == symbol::odd_sym && last_expr_type != lille_type::type_integer && last_expr_type != lille_type::type_unknown) semantic_error(unary, 102);
 		if (op == symbol::not_sym) gen->emit_opr(code_gen::op_not, "Logical NOT.");
-		else gen->emit_opr(code_gen::op_odd, "ODD.");
+		else gen_odd();
 		last_expr_type = lille_type::type_boolean; last_expr_lvalue = false;
 	}
 	else if (have(symbol::left_paren_sym)) {
