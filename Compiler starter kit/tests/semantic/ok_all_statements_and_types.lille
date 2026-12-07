@@ -1,11 +1,13 @@
 -- Exercises every statement kind and the type rules (real/int mixing, booleans, strings, constants).
 program everything is
   i : integer;
-  r : real := 1;
-  s : string := "hi";
+  r : real;
+  s : string;
   b : boolean;
   neg : constant integer := -4;
 begin
+  r := 1;
+  s := "hi";
   i := 7;
   r := r + i * 2.0;
   b := (i > 3) and not (r < 0.5);
