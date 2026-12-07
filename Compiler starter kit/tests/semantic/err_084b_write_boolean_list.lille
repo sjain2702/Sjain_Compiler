@@ -1,0 +1,5 @@
+-- EXPECT: 84
+program t is
+begin
+  write(1, false, "ok");
+end t;
