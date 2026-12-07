@@ -1,4 +1,5 @@
 -- EXPECTED: 0 errors.  Valid integer and real literals, exponents, and the 1..10 range.
+-- Shlok Jain, CSC-4510: exponents have no digit-count limit; only the value must fit.
 program numbers is
   i : integer;
   r : real;
@@ -14,6 +15,11 @@ begin
   r := 12.34E-2;
   r := 12.34E+2;
   r := 0.5e+0;
+  i := 2E+9;              -- 2000000000 still fits in an integer
+  i := 0E+0001234;        -- zero with a long exponent is still zero
+  r := 1.5E+0000010;      -- leading zeros in the exponent are fine
+  r := 0.001E+0041;       -- long exponent, value fits in a real
+  r := 1.0E-1000;         -- too small to represent, rounds to 0.0 (valid)
   for k in 1..10 loop null; end loop;       -- ".." is a range, not a real number
   for k in 1 .. 10 loop null; end loop;
   for k in 1..i loop null; end loop;
