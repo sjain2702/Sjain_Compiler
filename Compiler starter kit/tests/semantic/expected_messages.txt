@@ -23,3 +23,5 @@
 119 Integer expression expected.
 121 Function call expected.
 123 Functions can only have value parameters.
+
+126 Only constants may have declaration initializers.
