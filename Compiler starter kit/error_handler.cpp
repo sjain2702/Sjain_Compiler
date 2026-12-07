@@ -213,6 +213,7 @@ void error_handler::initialize_error_messages()
 	error_message[122] = "Formal and actual parameter types do not match.";
 	error_message[123] = "Functions can only have value parameters.";
 	error_message[124] = "Unexpected token for Lille grammar.";
+	error_message[126] = "Only constants may have declaration initializers.";
 	error_message[125] = "Empty string literals are not allowed in Lille.";
 
 }
