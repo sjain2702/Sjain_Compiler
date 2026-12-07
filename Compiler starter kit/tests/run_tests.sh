@@ -77,4 +77,14 @@ for case_name in first follow multiple eof mixed; do
 done
 echo "Scheme 2 recovery regressions checked"
 
+# ---- 6. Earlier grading feedback with syntax recovery -----------------------
+out=$(python3 -c 'import subprocess,sys; r=subprocess.run(["./compiler",sys.argv[1]],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=5); print(r.stdout,end=""); sys.exit(r.returncode)' tests/recovery/feedback_mixed.lille 2>&1) || bad "feedback_mixed did not complete normally"
+printf '%s\n' "$out" | grep -q ' 4 errors found' || bad "feedback_mixed expected exactly four errors"
+printf '%s\n' "$out" | grep '^Lexical error (' | grep -Fq 'Floating point number too large or malformed.' || bad "feedback_mixed malformed decimal diagnostic"
+printf '%s\n' "$out" | grep '^Syntax error (' | grep -Fq 'expected Loop_sym; found Null_sym' || bad "feedback_mixed missing LOOP diagnostic"
+printf '%s\n' "$out" | grep '^Semantic error (' | grep -Fq ": $(semantic_message 86)" || bad "feedback_mixed READ type diagnostic"
+printf '%s\n' "$out" | grep '^Semantic error (' | grep -Fq ": $(semantic_message 84)" || bad "feedback_mixed WRITELN type diagnostic"
+printf '%s\n' "$out" | grep -q 'EXITING SCOPE LEVEL 0' || bad "feedback_mixed did not finish the outer scope"
+echo "mixed grading feedback regression checked"
+
 if [ "$fail" -eq 0 ]; then echo "ALL TESTS PASSED"; else echo "$fail TEST(S) FAILED"; exit 1; fi
