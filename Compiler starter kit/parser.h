@@ -82,6 +82,7 @@ private:
 	 void gen_literal(token* tok);
 	 void gen_power(lille_type::lille_ty base);                                 // ** that allows a negative exponent
 	 void gen_odd();                                                            // ODD that is right for negative numbers
+	 void gen_trace(const string& name, lille_type type, lille_kind kind);      // pragma trace: print name = value
 	 void patch_loop_exits();
 
 	 // Declaration bookkeeping

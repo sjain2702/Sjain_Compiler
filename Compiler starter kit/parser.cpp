@@ -12,6 +12,8 @@
  * construct; a misspelled type name is skipped; routines and variables with
  * a damaged declaration stay declared, so their later uses do not produce
  * false "not declared" errors.
+ * Code Generation: pragma trace(v) / debug(on) make every assignment to or
+ * READ into a traced variable print "trace: V = value" (gen_trace).
  * Completed Compiler (lille handout): eof is a BOOLEAN primary; "return;" is
  * allowed in the main program and procedures; a value parameter may be
  * assigned inside a procedure but not inside a function (functions'
@@ -187,6 +189,7 @@ void parser::gen_store(const string& name, lille_type type, lille_kind kind, lil
 	} else {
 		gen->emit("STO", frame_level() - level, offset, "Store into " + name + ".");
 	}
+	gen_trace(name, type, kind);
 }
 
 // READ into an integer or real variable. RDI/RDR need a level and
@@ -206,6 +209,33 @@ void parser::gen_read(const string& name, lille_type type, lille_kind kind) {
 	} else {
 		gen->emit(op, frame_level() - level, offset, "Read " + name + ".");
 	}
+	gen_trace(name, type, kind);
+}
+
+// Pragma trace(v) (lille handout, pragmas): "generate code which will print
+// out the name and value of the variable v every time it is modified".
+// The scanner records the pragma in the symbol table when it reads it, so the
+// flag is checked at each assignment or READ as it is compiled: code after
+// trace(v) is traced, code after untrace(v) is not.
+// PAL's write (OPR 20) cannot print a boolean, so a boolean is shown as TRUE or
+// FALSE with a JIF.
+void parser::gen_trace(const string& name, lille_type type, lille_kind kind) {
+	if (!ids->is_traced(name)) return;
+	gen->emit_string("trace: " + name + " = ", "TRACE: name of the variable.");
+	gen->emit_opr(code_gen::op_write, "TRACE: write it.");
+	gen_load(name, type, kind);
+	if (type.is_type(lille_type::type_boolean)) {
+		const int is_false = gen->emit("JIF", 0, 0, "TRACE: false?");
+		gen->emit_opr(code_gen::op_drop, "Drop the value.");
+		gen->emit_string("TRUE", "TRACE: TRUE.");
+		const int done = gen->emit("JMP", 0, 0, "TRACE: skip FALSE.");
+		gen->patch(is_false, gen->next_address());
+		gen->emit_opr(code_gen::op_drop, "Drop the value.");
+		gen->emit_string("FALSE", "TRACE: FALSE.");
+		gen->patch(done, gen->next_address());
+	}
+	gen->emit_opr(code_gen::op_write, "TRACE: write the value.");
+	gen->emit_opr(code_gen::op_newline, "TRACE: end the line.");
 }
 
 // MST L 0. L is the level difference between the call and the routine's
@@ -652,6 +682,7 @@ void parser::parse_declaration() {
 			gen->emit_string("Run-time error: function " + name + " ended without RETURN.", "Function fell off its end.");
 			gen->emit_opr(code_gen::op_write, "Write the message.");
 			gen->emit_opr(code_gen::op_newline, "End the line.");
+			gen->emit("SIG", 0, 2, "Signal 2: no return in function.");
 			gen->emit("JMP", 0, 0, "Halt program.");
 		} else {
 			gen->emit_opr(code_gen::op_proc_return, "Return from procedure " + name + ".");

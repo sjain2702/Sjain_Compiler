@@ -17,6 +17,8 @@
  * Code Generation phase: every entry also records where it lives at run time
  * (frame level and displacement for data, frame level and code address for
  * routines) and, for a constant, its value written as a PAL operand.
+ * is_traced() tells the code generator whether to emit trace code for a
+ * variable (pragma trace(v), or debug(on) for every variable).
  * Description of modifications:
  *   The identifier table is implemented as an ARRAY OF BINARY SEARCH
  *   TREES.  roots[k] is the root of the BST holding every identifier
@@ -118,6 +120,7 @@ public:
 	void set_pal_value(const string& name, const string& value);          // entry in the CURRENT scope
 	string pal_value(const string& name) const;
 	bool is_predefined(const string& name) const;
+	bool is_traced(const string& name) const;                             // trace(v) or debug(on) applies to name
 };
 
 #endif /* ID_TABLE_H_ */

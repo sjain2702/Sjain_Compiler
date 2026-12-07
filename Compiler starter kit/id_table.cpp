@@ -311,6 +311,16 @@ string id_table::pal_value(const string& name) const {
 	return e ? e->pal_value : "";
 }
 
+// A variable or parameter is traced if pragma trace(v) named it, or while
+// debug(on) is in force (debug(off) leaves trace(v) variables traced).
+bool id_table::is_traced(const string& name) const {
+	entry* e = find_visible(name);
+	if (!e) return false;
+	const bool data = e->kind.is_kind(lille_kind::variable) || e->kind.is_kind(lille_kind::value_param) ||
+	                  e->kind.is_kind(lille_kind::ref_param);
+	return data && (e->traced || trace_all);
+}
+
 bool id_table::is_predefined(const string& name) const {
 	entry* e = find_visible(name);
 	return e && e->predefined;
