@@ -215,6 +215,7 @@ make
 * **Calls**: `MST` (level difference to the routine's declaration), the actuals (a value, or an address with `LDA` for a REF formal), then `CAL`. Procedures end with `OPR 0`, functions return with `OPR 1`.
 * **IF / WHILE / LOOP / FOR / EXIT** use `JIF` and `JMP` with back-patched addresses. The PAL machine's `JIF` does not pop the condition, so the generator drops it (`OPR 24`) on both paths; without that, a long loop would overflow the PAL stack.
 * **FOR** keeps its counter and final value in two cells of the current frame, tests `<=` (or `>=` for REVERSE), and steps by 1.
+* **Corrections for two PAL machine behaviours.** `OPR 9` (odd) is false for every negative number, so `odd n` is generated as `odd ((n - (n / 2) * 2) ** 2)` in PAL form, which is right for any sign. `OPR 7` (power) ignores a negative exponent, so `x ** e` with a non-literal exponent tests the sign at run time and computes `1 / (x ** -e)` when it is negative.
 
 ### Code generation tests (`tests/codegen`)
 
@@ -226,13 +227,15 @@ make
 | `cg04_procedures` | VALUE and REF parameters, nested procedures using outer variables, REF passed on to REF, READ into a REF parameter, RETURN from a procedure |
 | `cg05_functions` | recursion (`fact`, `fib`), a function without parameters, real results from integer expressions, nested calls, RETURN inside a loop |
 | `cg06_rejected` | a program with a semantic error: no PAL file may be written |
+| `cg07_corrections` | `odd` of negative numbers, `**` with negative exponents (integer and real bases) |
 
 `make test` compiles each test, runs the PAL on the PAL machine with the `.in` file as input, and compares the output with the `.expected` file. It also checks that the PAL generated for `program1` to `program9` produces exactly the same output as the provided reference `.pal` files.
 
 ### Known limitations of code generation
 
 * PAL strings are delimited by single quotes and cannot contain one, so a `'` in a Lille string is replaced by a backquote (the compiler prints a warning).
-* The PAL machine compares only integers, reals and booleans, so comparing two strings compiles but stops with a PAL run-time error.
+* The PAL machine compares only integers, reals and booleans. Comparing two strings is legal Lille, so it compiles, but the compiler prints a warning and the comparison stops the PAL program with a run-time error.
+* An integer raised to a negative power uses integer division (`2 ** -2` is `1 / 4` = 0).
 * `and` and `or` evaluate both operands (no short-circuit evaluation).
 * `eof` becomes true only once the PAL machine has tried to read past the end of the input. A `while not eof loop read x; ... end loop` therefore works when the input does not end with a newline; with a final newline the last value is processed twice.
 * The pragmas `trace` and `debug` are recognised by the compiler but do not produce run-time tracing code.
