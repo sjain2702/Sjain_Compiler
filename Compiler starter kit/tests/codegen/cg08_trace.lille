@@ -1,0 +1,34 @@
+-- Shlok Jain, CSC-4510, Code Generation test 8: pragmas trace and debug.
+-- trace(v) makes the compiler generate code that prints v's name and value
+-- every time v is modified (assignment or READ); untrace(v) stops it.
+-- debug(on) traces every variable; debug(off) stops that, but variables named
+-- in trace(v) stay traced. Booleans print as TRUE / FALSE. A pragma affects
+-- the code compiled after it, so trace(sum) inside add traces the REF
+-- parameter, and the name printed is the one used where it is modified.
+program tracing is
+  count, total : integer;
+  done : boolean;
+  pragma trace(count);
+
+  procedure add(n : value integer; sum : ref integer) is
+  begin
+    pragma trace(sum);
+    sum := sum + n;
+  end add;
+
+begin
+  count := 1;
+  total := 0;
+  count := count + 1;
+  pragma untrace(count);
+  count := 10;
+  writeln "count is now ", count, " and was not traced";
+  pragma debug(on);
+  add(5, total);
+  read total;
+  done := total > 3;
+  pragma debug(off);
+  pragma trace(done);
+  total := 99;
+  done := false;
+end tracing;

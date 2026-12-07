@@ -1,0 +1,7 @@
+trace: COUNT = 1
+trace: COUNT = 2
+count is now 10 and was not traced
+trace: SUM = 5
+trace: TOTAL = 7
+trace: DONE = TRUE
+trace: DONE = FALSE
