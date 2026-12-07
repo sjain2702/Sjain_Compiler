@@ -22,6 +22,30 @@ printf '%s\n' "$out" | grep -q 'range symbol' && bad "malformed number misreport
 printf '%s\n' "$out" | grep -Fq ': Empty string literals are not allowed in Lille.' || bad "missing empty string diagnostic"
 echo "lexical regressions checked"
 
+# ---- 1b. number literals: exact message for every bad literal, none for good ones
+out=$(./compiler tests/invalid_numbers.lil 2>&1)
+[ "$(printf '%s\n' "$out" | grep -c '^Lexical error (')" -eq 12 ] || bad "invalid_numbers : expected exactly 12 lexical errors"
+printf '%s\n' "$out" | grep -q '^\(Syntax\|Semantic\) error (' && bad "invalid_numbers : a bad literal caused a syntax or semantic error"
+expect_line() {   # $1 = line number, $2 = message that must be reported on that line
+	printf '%s\n' "$out" | grep "^Lexical error (line $1," | grep -Fq ": $2" || bad "invalid_numbers line $1 : expected '$2'"
+}
+expect_line 7  "Real number must have digits after the dot/period."
+expect_line 8  "Must have digits after exponent symbol."
+expect_line 9  "Must have digits after exponent symbol."
+expect_line 10 "Must have digits after exponent symbol."
+expect_line 11 "Exponent must have an explicit sign (+ or -) after E."
+expect_line 12 "Exponent must have an explicit sign (+ or -) after E."
+expect_line 13 "An integer can only have a positive exponent."
+expect_line 14 "Integer number too large or malformed."
+expect_line 15 "Integer number too large or malformed."
+expect_line 16 "Integer number too large or malformed."
+expect_line 17 "Floating point number too large or malformed."
+expect_line 18 "Floating point number too large or malformed."
+printf '%s\n' "$out" | grep -q 'Too many digits in the exponent' && bad "invalid_numbers : exponent length must not be limited"
+out=$(./compiler tests/valid_numbers.lil 2>&1)
+printf '%s\n' "$out" | grep -q ' 0 errors found' || bad "valid_numbers : expected 0 errors (long exponents are valid)"
+echo "number literal tests checked"
+
 semantic_message() {
 	sed -n "s/^$1 //p" tests/semantic/expected_messages.txt
 }
@@ -86,5 +110,14 @@ printf '%s\n' "$out" | grep '^Semantic error (' | grep -Fq ": $(semantic_message
 printf '%s\n' "$out" | grep '^Semantic error (' | grep -Fq ": $(semantic_message 84)" || bad "feedback_mixed WRITELN type diagnostic"
 printf '%s\n' "$out" | grep -q 'EXITING SCOPE LEVEL 0' || bad "feedback_mixed did not finish the outer scope"
 echo "mixed grading feedback regression checked"
+
+# ---- 7. Header and declaration recovery without false semantic errors -------
+for case_name in missing_is missing_colon; do
+    out=$(./compiler "tests/recovery/$case_name.lille" 2>&1)
+    printf '%s\n' "$out" | grep -q ' 1 errors found' || bad "$case_name : expected exactly one syntax error"
+    printf '%s\n' "$out" | grep -q '^Semantic error (' && bad "$case_name : cascading semantic error"
+    printf '%s\n' "$out" | grep -q 'EXITING SCOPE LEVEL 0' || bad "$case_name : did not finish the program"
+done
+echo "header and declaration recovery checked"
 
 if [ "$fail" -eq 0 ]; then echo "ALL TESTS PASSED"; else echo "$fail TEST(S) FAILED"; exit 1; fi
