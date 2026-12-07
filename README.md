@@ -36,7 +36,7 @@ make test
 * `exit_scope()` **prints every active level (0..current, including the one being exited) using an inorder traversal, then frees that level's BST** and deactivates the level.
 * Interrupted scopes can be cleaned up without producing misleading normal scope-exit output.
 * Each entry stores name, type, kind, scope level, line, position, value, parameter types/modes, and return type.
-* Level 0 = predefined library functions (`INT2STRING`, `REAL2STRING`, `STRING2INT`, `STRING2REAL`) + the program name; level 1 = program block; each procedure/function body and each FOR loop opens one more level.
+* Level 0 = predefined library functions (`REAL2INT`, `INT2REAL`, `INT2STRING`, `REAL2STRING`) + the program name; level 1 = program block; each procedure/function body and each FOR loop opens one more level.
 
 ## Semantic checks (done in `parser.cpp`, syntax-directed)
 
@@ -44,7 +44,7 @@ make test
 |---|---|
 | 81 / 82 | Identifier not declared / declared twice in one scope (including duplicate parameters) |
 | 85 | Assignment (or `read`) target is not a variable or ref parameter (constants, FOR variables, routines) |
-| 87 / 88 | RETURN value type vs. function type; RETURN outside a routine or with a value in a procedure |
+| 87 / 88 | RETURN value type vs. function type (including `return;` in a function); RETURN with a value in the main program or a procedure |
 | 89 | EXIT outside a loop |
 | 90 / 91 / 121 | Call of a non-procedure; procedure/program name used as a value; call of a non-function |
 | 93 | Assignment type mismatch (integer → real allowed) |
@@ -121,6 +121,25 @@ The `tests/recovery/` directory contains additional tests for Scheme 2.
 | `feedback_mixed.lille` | Lexical error, missing LOOP recovery, and later READ/WRITELN semantic checks |
 | `missing_is.lille` | Missing IS after a procedure header resumes at the block (FOLLOW of the header) |
 | `missing_colon.lille` | Missing colon in a declaration keeps the declared names, so no false "not declared" errors |
+| `handout_example.lille` | The handout's comment example: missing `;` before END is a syntax error, and the undeclared `a` is still reported |
+
+## Rules from the lille handout (completed compiler)
+
+* Predefined functions: `real2int`, `int2real`, `int2string` and `real2string`, each taking an integer or real (ARITH) argument (`id_table::declare_builtins()`).
+* `eof` is a BOOLEAN primary, so `while not eof loop` is accepted.
+* `return;` is allowed in the main program and in procedures; a function must return a value.
+* A `value` parameter may be assigned inside a procedure; function parameters are read-only (`parser::modifiable()`).
+* Pragmas are handled by the scanner (`scanner::parse_pragma()`): `error_limit(n)` aborts after n errors, `trace(v)` / `untrace(v)` mark a declared variable (shown as `traced` in the symbol table), and `debug(on|off)` traces all variables. A malformed pragma gives one error and is skipped.
+* `./compiler -l file` writes `file.lis`: every source line numbered, each error under its line with a caret at its position.
+
+| Test file | Purpose |
+|---|---|
+| `tests/semantic/ok_handout_rules.lille` | Predefined functions, `eof`, `return;`, value-parameter assignment and valid pragmas: 0 errors |
+| `tests/semantic/err_085c_assign_function_value_param.lille` | Function parameters are read-only |
+| `tests/semantic/err_087b_bare_return_in_function.lille` | `return;` in a function: one error, not two |
+| `tests/semantic/err_098b_int2string_of_string.lille` | Predefined functions reject a string argument |
+| `tests/pragma_errors.lil` | Seven malformed pragmas, exactly one error each |
+| `tests/pragma_error_limit.lil` | `error_limit(2)` stops after two errors |
 
 ## Running individual tests
 
@@ -181,7 +200,7 @@ The compiler was developed incrementally through the following stages:
 
 ## Assumptions and limitations
 
-* The predefined function list is in `id_table::declare_builtins()` (one line per function) and remains subject to the official Lille language specification.
+* The predefined function list is in `id_table::declare_builtins()` (one line per function) and follows the lille handout.
 * FOR loop variables are read-only (error 85 on assignment), following the wording of error 85.
 * Syntax recovery attempts to preserve subsequent valid constructs; perfect recovery from every malformed token sequence is not guaranteed.
 * Advanced semantic error recovery is outside the required project scope.
