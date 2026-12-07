@@ -8,6 +8,9 @@
  * Student : Shlok Jain
  * Course  : CSC-4510
  * Scanner phase work (literal/number diagnostics etc.), unchanged by the Semantic Analysis phase, which is integrated through the parser and id_table.
+ * Error Recovery phase: exponents no longer have a digit-count limit. A number is
+ * rejected only when its VALUE does not fit (66 for reals, 68 for integers), and a
+ * missing exponent sign gets its own message (127).
  */
 
 
@@ -20,6 +23,7 @@
 #include <cstdlib>
 #include <cfloat>
 #include <climits>
+#include <algorithm>
 
 #include "symbol.h"
 #include "error_handler.h"
@@ -628,16 +632,10 @@ void scanner::scan_digit()
 		if (exp_digits.empty())
 			report(64);				// E must be followed by digits.
 		else if (!has_exp_sign)
-			report(64);				// Lille requires an explicit exponent sign.
-		else
-		{
-			// Leading zeros do not count towards the length of the exponent (E+007 is fine).
-			size_t first_sig = exp_digits.find_first_not_of('0');
-			bool zero_mantissa = int_digits.find_first_not_of('0') == string::npos &&
-				(!is_real || frac_digits.find_first_not_of('0') == string::npos);
-			if ((!zero_mantissa) and (first_sig != string::npos) and ((exp_digits.length() - first_sig) > 3))
-				report(65);			// too many digits in the exponent.
-		}
+			report(127);			// digits are present, but Lille requires an explicit + or - sign.
+		// Lille puts no limit on how many digits an exponent has (0E+0001234 is valid).
+		// Whether the number is representable is decided below from its value, so a
+		// long exponent is only an error when the resulting value is too large.
 
 		if ((!is_real) and (exp_sign == '-'))
 			report(67);				// an integer may only have a non-negative exponent.
@@ -661,7 +659,9 @@ void scanner::scan_digit()
 	{
 		if (!bad)
 		{
-			// Rebuild a clean lexeme and let strtod do the conversion.
+			// Rebuild a clean lexeme and let strtod do the conversion. strtod accepts an
+			// exponent of any length: a value too large becomes infinity (error 66) and a
+			// value too small to represent rounds to zero, which is a valid real.
 			string lexeme = int_digits + "." + frac_digits;
 			if (has_exp)
 				lexeme += string("E") + exp_sign + exp_digits;
@@ -687,9 +687,14 @@ void scanner::scan_digit()
 					overflow = true;
 			}
 			// Apply a (non-negative) exponent: multiply by 10 that many times.
+			// The exponent can have any number of digits, so it is read digit by digit
+			// and capped: any non-zero integer times 10^10 already exceeds INT_MAX,
+			// so a cap of 100 changes no result and cannot overflow 'times' itself.
 			if (has_exp and (!overflow) and (value != 0))
 			{
-				int times = stoi(exp_digits.substr(exp_digits.find_first_not_of('0')));	// <= 3 significant digits.
+				int times = 0;
+				for (char c : exp_digits)
+					times = std::min(times * 10 + (c - '0'), 100);
 				for (int i = 0; (i < times) and (!overflow); i++)
 				{
 					value *= 10;
