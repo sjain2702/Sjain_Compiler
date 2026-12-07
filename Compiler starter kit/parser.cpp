@@ -492,7 +492,26 @@ void parser::parse_if_statement() {
 }
 
 void parser::parse_loop_statement() {
-	expect(symbol::loop_sym); ++loop_depth; parse_statement_list(); --loop_depth; expect(symbol::end_sym); expect(symbol::loop_sym);
+    if (have(S::loop_sym)) {
+        advance();
+    } else {
+        syntax_error("expected " + symbol(S::loop_sym).symtostr());
+        auto sync = statement_first;
+        sync.insert(statement_follow.begin(), statement_follow.end());
+
+        // A statement start can stand in for a missing opening LOOP. Keep it
+        // for the body parser, and let this loop consume its own END LOOP.
+        if (test_and_skip({S::loop_sym}, sync, "expected opening LOOP", false))
+            advance();
+        else if (!statement_first.count(current->get_sym()))
+            throw abandon_construct{};
+    }
+
+    ++loop_depth;
+    parse_statement_list();
+    --loop_depth;
+    expect(S::end_sym);
+    expect(S::loop_sym);
 }
 
 // for id IN [REVERSE] range loop-statement
