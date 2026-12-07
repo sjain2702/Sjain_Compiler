@@ -7,6 +7,16 @@
  *
  * Error Recovery phase: Scheme 2 FIRST/FOLLOW synchronization and
  * suppression of dependent semantic diagnostics in damaged statements.
+ * Later additions: a missing or misspelled PROGRAM, RETURN, parameter mode,
+ * IN or .. is inserted virtually when the next token can continue the
+ * construct; a misspelled type name is skipped; routines and variables with
+ * a damaged declaration stay declared, so their later uses do not produce
+ * false "not declared" errors.
+ * Completed Compiler (lille handout): eof is a BOOLEAN primary; "return;" is
+ * allowed in the main program and procedures; a value parameter may be
+ * assigned inside a procedure but not inside a function (functions'
+ * parameters are read-only); names are entered before the ';' of their
+ * declaration so a following pragma trace(v) can find them.
  * AI-assisted implementation; review and attribution per course syllabus.
  * Description of modifications (Semantic Analysis phase):
  *   Static semantic analysis is integrated into the parser.
@@ -22,14 +32,44 @@
  *   (because of an earlier error) is compatible with everything.
  */
 #include "parser.h"
+#include <algorithm>
 
 // Shlok Jain, CSC-4510: Scheme 2 FIRST/FOLLOW recovery and EOF safety.
 using S = symbol;
+
+namespace {
+// Routines whose header had a syntax error. They stay declared so calls to
+// them are not reported as undeclared, but their (possibly incomplete)
+// signature is not used to check those calls.
+std::set<std::string> damaged_headers;
+
+// The token at which statement-level recovery resumed when that token is the
+// one just reported as unexpected (for example "p" in "end p;" after a missing
+// END LOOP). The statement starting there is a guess, so its semantic errors
+// are not reported.
+token* resumed_at_error = nullptr;
+
+// Edit distance, used only to recognise a misspelled PROGRAM keyword.
+size_t edit_distance(const std::string& a, const std::string& b) {
+    std::vector<size_t> row(b.size() + 1);
+    for (size_t j = 0; j <= b.size(); ++j) row[j] = j;
+    for (size_t i = 1; i <= a.size(); ++i) {
+        size_t diag = row[0];
+        row[0] = i;
+        for (size_t j = 1; j <= b.size(); ++j) {
+            size_t up = row[j];
+            row[j] = std::min({row[j] + 1, row[j - 1] + 1, diag + (a[i - 1] == b[j - 1] ? 0 : 1)});
+            diag = up;
+        }
+    }
+    return row[b.size()];
+}
+}
 const parser::token_set parser::statement_first = {S::identifier,S::exit_sym,S::return_sym,S::read_sym,S::write_sym,S::writeln_sym,S::null_sym,S::if_sym,S::loop_sym,S::for_sym,S::while_sym};
 const parser::token_set parser::statement_follow = {S::end_sym,S::elsif_sym,S::else_sym,S::end_of_program};
 const parser::token_set parser::declaration_first = {S::identifier,S::procedure_sym,S::function_sym};
 const parser::token_set parser::declaration_follow = {S::begin_sym,S::end_sym,S::end_of_program};
-const parser::token_set parser::primary_first = {S::identifier,S::integer,S::real_num,S::strng,S::true_sym,S::false_sym,S::not_sym,S::odd_sym,S::left_paren_sym};
+const parser::token_set parser::primary_first = {S::identifier,S::integer,S::real_num,S::strng,S::true_sym,S::false_sym,S::not_sym,S::odd_sym,S::left_paren_sym,S::eof_sym};
 const parser::token_set parser::primary_follow = {S::power_sym,S::asterisk_sym,S::slash_sym,S::and_sym,S::plus_sym,S::minus_sym,S::or_sym,S::ampersand_sym,S::greater_than_sym,S::less_than_sym,S::equals_sym,S::not_equals_sym,S::less_or_equal_sym,S::greater_or_equal_sym,S::in_sym,S::range_sym,S::comma_sym,S::right_paren_sym,S::semicolon_sym,S::then_sym,S::loop_sym,S::end_sym,S::elsif_sym,S::else_sym,S::end_of_program};
 
 parser::parser(scanner* s, error_handler* e, id_table* table) : scan(s), errors(e), current(nullptr), ids(table) {
@@ -50,10 +90,20 @@ void parser::semantic_error(token* tok, int code) {
 // supplied enough valid information. Later statements start a fresh buffer.
 void parser::parse_checked_simple_statement() {
     unsigned before = syntax_count;
+    const bool suspect = (current == resumed_at_error);
+    resumed_at_error = nullptr;
     deferred_semantics.clear();
     defer_semantics = true;
+    unsigned after_body = before;
+    bool complete = false;
     try {
         parse_simple_statement();
+        after_body = syntax_count;
+        // A missing ';' right before END, ELSIF, ELSE or EOF (FOLLOW of the
+        // statement list) does not make the statement itself doubtful, so its
+        // semantic errors are still reported (the handout's own example
+        // "begin a := 3 end;" must report the undeclared a).
+        complete = !have(S::semicolon_sym) && statement_follow.count(current->get_sym());
         expect(S::semicolon_sym);
     } catch (...) {
         defer_semantics = false;
@@ -61,9 +111,20 @@ void parser::parse_checked_simple_statement() {
         throw;
     }
     defer_semantics = false;
-    if (syntax_count == before)
+    const bool trusted = after_body == before && (syntax_count == before || complete);
+    if (trusted && !suspect)
         for (const auto& diagnostic : deferred_semantics) errors->flag_semantic(diagnostic.first, diagnostic.second);
     deferred_semantics.clear();
+}
+
+// Can an identifier of this kind be modified (assignment target, READ target,
+// or actual for a REF formal)? Variables and REF parameters always can. A VALUE
+// parameter can inside a procedure (lille dynamic semantics (z)) but not inside
+// a function, whose parameters are read-only (lille dynamic semantics (r)).
+bool parser::modifiable(lille_kind kind) const {
+	if (kind.is_kind(lille_kind::variable) || kind.is_kind(lille_kind::ref_param)) return true;
+	const bool in_function = !return_types.empty() && return_types.back() != lille_type::type_unknown;
+	return kind.is_kind(lille_kind::value_param) && !in_function;
 }
 
 // Type of a literal token.
@@ -107,6 +168,8 @@ void parser::require_boolean(token* where) {
 // Compare the actual parameters of a call with the callee's declared signature:
 // count (#97), type (#98) and kind - a REF formal needs a variable actual (#99).
 void parser::check_call(token* name, const actual_params& actuals) {
+	// A routine whose header was damaged has no reliable signature to check against.
+	if (damaged_headers.count(name->get_identifier_value())) return;
 	vector<lille_type::lille_ty> expected; vector<lille_kind::lille_knd> modes;
 	ids->signature(name->get_identifier_value(), expected, modes);
 	if (expected.size() != actuals.types.size()) { semantic_error(name, 97); return; }
@@ -172,6 +235,9 @@ void parser::expect(symbol::symbol_type s) {
     case S::colon_sym: follow = {S::constant_sym,S::integer_sym,S::real_sym,S::string_sym,S::boolean_sym,S::value_sym,S::ref_sym}; break;
     // Missing IS after a header: a declaration or BEGIN starts the block.
     case S::is_sym: follow = declaration_first; follow.insert(S::begin_sym); break;
+    // Missing IN or .. in a FOR header: the range (FIRST(simple-expression)) follows.
+    case S::in_sym: follow = primary_first; follow.insert(S::plus_sym); follow.insert(S::minus_sym); follow.insert(S::reverse_sym); break;
+    case S::range_sym: follow = primary_first; follow.insert(S::plus_sym); follow.insert(S::minus_sym); break;
     default: throw abandon_construct{};
     }
     follow.erase(s);
@@ -210,7 +276,14 @@ void parser::parse_program() {
 	try {
 	ids->enter_scope();                 // scope level 0
 	ids->declare_builtins();
-	expect(symbol::program_sym);
+	if (have(symbol::program_sym)) advance();
+	else {
+		syntax_error("expected " + symbol(S::program_sym).symtostr());
+		// FIRST(program) is PROGRAM. An identifier close to "PROGRAM" (such as
+		// PROGAM) is the misspelled keyword and is skipped; any other identifier
+		// is taken to be the program name, so the rest of the header still parses.
+		if (have(S::identifier) && edit_distance(current->get_identifier_value(), "PROGRAM") <= 2) advance();
+	}
 	token* program_name = current;
 	expect(symbol::identifier);
 	ids->insert(program_name->get_identifier_value(), lille_type(lille_type::type_prog), lille_kind(lille_kind::unknown), program_name->get_line_number(), program_name->get_pos_on_line());
@@ -279,9 +352,17 @@ void parser::parse_declaration() {
 		}
 		parsing_function_params = false;
 		if (function) {
-			expect(symbol::return_sym);
-			parse_type();
-			result = declared_type;
+			if (have(symbol::return_sym)) {
+				advance();
+				parse_type();
+				result = declared_type;
+			} else {
+				// Missing RETURN: if the result type follows, insert RETURN virtually;
+				// otherwise the result type is unknown and IS is handled below.
+				syntax_error("expected " + symbol(S::return_sym).symtostr());
+				if (is_type_start()) { parse_type(); result = declared_type; }
+				else result = lille_type::type_unknown;
+			}
 		}
 		const bool header_ok_before_is = syntax_count == before_header;
 		expect(symbol::is_sym);
@@ -292,16 +373,22 @@ void parser::parse_declaration() {
 		const int enclosing_scope = ids->scope_level();
 		// A missing IS alone does not invalidate an otherwise complete header.
 		const bool valid_header = header_ok_before_is;
-		const bool inserted = valid_header &&
+		// The routine is declared even when its header was damaged, so later
+		// calls are not reported as undeclared; such calls are not checked.
+		const bool inserted =
 			ids->insert(name, lille_type(function ? lille_type::type_func : lille_type::type_proc),
 			            lille_kind(lille_kind::unknown), routine->get_line_number(), routine->get_pos_on_line());
 		if (valid_header && !inserted) semantic_error(routine, 82);
 		if (inserted) {
+			if (!valid_header) damaged_headers.insert(name);
 			if (function) ids->set_return_type(name, result);
 			ids->set_signature(name, formal_types, formal_modes);
 		}
 
-		return_types.push_back(function ? result : lille_type::type_unknown);
+		// type_unknown marks a procedure; a function whose result type was lost
+		// is marked type_func so its RETURN values are accepted without checks.
+		return_types.push_back(!function ? lille_type::type_unknown
+		                       : result == lille_type::type_unknown ? lille_type::type_func : result);
 		function_has_return.push_back(false);
 		try {
 			parse_block(routine);
@@ -355,14 +442,13 @@ void parser::parse_declaration() {
 	}
 
 	token* terminator = current;
-	expect(symbol::semicolon_sym);
-	// Keep a damaged declaration's names when its type was recovered, so
-	// later uses do not report "not declared"; skip its value checks.
-	const bool damaged = syntax_count != before;
-	if (damaged && declared_type == lille_type::type_unknown) return;
-
-	// Add names only after parsing the declaration. A duplicate must leave
-	// the original entry and its initializer intact.
+	// Names are kept even if the declaration was damaged or its type was lost:
+	// an unknown type is compatible with everything, so later uses produce no
+	// misleading "not declared" or type errors.
+	//
+	// They are entered BEFORE the ';' is consumed: consuming it makes the
+	// scanner read the next token, and if that is a pragma such as trace(x),
+	// x must already be in the symbol table. A duplicate keeps the original entry.
 	for (token* name : declared_tokens) {
 		if (!ids->insert(name->get_identifier_value(), lille_type(declared_type),
 		                 lille_kind(is_constant ? lille_kind::constant : lille_kind::variable),
@@ -372,7 +458,9 @@ void parser::parse_declaration() {
 		}
 		if (literal && is_constant) ids->set_value(name->get_identifier_value(), value);
 	}
-	if (damaged) return;
+	expect(symbol::semicolon_sym);
+	// A damaged declaration's value checks would rest on missing information.
+	if (syntax_count != before) return;
 
 	if (literal) {
 		if (!is_constant) semantic_error(initializer, 126);
@@ -392,11 +480,21 @@ void parser::parse_identifier_list() {
 }
 
 void parser::parse_type() {
+	// An identifier where a type belongs is almost always a misspelled type name
+	// (for example INTEGR): report it, skip it and continue with an unknown type.
+	if (have(S::identifier)) {
+		syntax_error("expected a Lille type");
+		advance();
+		declared_type = lille_type::type_unknown;
+		return;
+	}
 	if (!test_and_skip({S::integer_sym, S::real_sym, S::string_sym, S::boolean_sym},
         {S::becomes_sym, S::semicolon_sym, S::right_paren_sym, S::is_sym, S::begin_sym, S::end_sym, S::identifier, S::procedure_sym, S::function_sym},
         "expected a Lille type")) {
+        // Stopped at a FOLLOW token (or EOF): the type is missing. Leave that
+        // token for the caller and continue with an unknown type.
         declared_type = lille_type::type_unknown;
-        throw abandon_construct{};
+        return;
     }
 	switch (current->get_sym()) {
 	case symbol::integer_sym: declared_type = lille_type::type_integer; break;
@@ -419,11 +517,17 @@ void parser::parse_parameter_list() {
 void parser::parse_parameter() {
 	parse_identifier_list();
 	expect(symbol::colon_sym);
-	if (!have(symbol::value_sym) && !have(symbol::ref_sym)) { syntax_error("expected value or ref parameter mode"); throw abandon_construct{}; }
-	lille_kind::lille_knd mode = have(symbol::ref_sym) ? lille_kind::ref_param : lille_kind::value_param;
+	lille_kind::lille_knd mode = lille_kind::value_param;
 	token* mode_token = current;
+	if (have(symbol::value_sym) || have(symbol::ref_sym)) {
+		mode = have(symbol::ref_sym) ? lille_kind::ref_param : lille_kind::value_param;
+		advance();
+	} else {
+		syntax_error("expected value or ref parameter mode");
+		// Only the mode is missing when a type follows: assume VALUE and go on.
+		if (!is_type_start()) throw abandon_construct{};
+	}
 	if (parsing_function_params && mode == lille_kind::ref_param) semantic_error(mode_token, 123);
-	advance();
 	parse_type();
 	for (token* name : declared_tokens) {
 		formal_types.push_back(declared_type); formal_modes.push_back(mode);
@@ -449,6 +553,8 @@ void parser::parse_statement_list() {
             auto follow = statement_follow; follow.insert(S::semicolon_sym);
             test_and_skip(statement_first, follow, "expected statement", false);
             if (have(S::semicolon_sym)) advance();
+            // Resuming exactly at the unexpected token: that statement is a guess.
+            if (current == last_syntax_token) resumed_at_error = current;
         }
     }
 }
@@ -474,9 +580,11 @@ void parser::parse_simple_statement() {
 		bool declared = ids->lookup(lhs->get_identifier_value(), lhs_type, lhs_kind);
 		if (!declared) semantic_error(lhs, 81);                       // identifier not declared
 		advance();
-		if (have(symbol::becomes_sym)) {
+		// "=" written for ":=": report it and still parse the assignment.
+		if (have(symbol::equals_sym)) syntax_error("expected " + symbol(S::becomes_sym).symtostr());
+		if (have(symbol::becomes_sym) || have(symbol::equals_sym)) {
 			// Only variables and reference parameters may be assigned (#85).
-			if (declared && !lhs_kind.is_kind(lille_kind::variable) && !lhs_kind.is_kind(lille_kind::ref_param)) semantic_error(lhs, 85);
+			if (declared && !modifiable(lhs_kind)) semantic_error(lhs, 85);
 			advance(); parse_expression();
 			if (declared && !compatible(lhs_type.get_type(), last_expr_type)) semantic_error(lhs, 93);  // LHS/RHS types
 		}
@@ -505,9 +613,16 @@ void parser::parse_simple_statement() {
 			parse_expression();
 			if (!function_has_return.empty()) function_has_return.back() = true;
 			if (return_types.empty() || return_types.back() == lille_type::type_unknown) semantic_error(ret, 88);   // procedures/main cannot return a value
-			else if (!compatible(return_types.back(), last_expr_type)) semantic_error(ret, 87);   // value must match the function's result type
-		} else if (return_types.empty()) semantic_error(ret, 88);
-		else if (return_types.back() != lille_type::type_unknown) semantic_error(ret, 87);       // function must return a value
+			else if (return_types.back() != lille_type::type_func &&
+			         !compatible(return_types.back(), last_expr_type)) semantic_error(ret, 87);   // value must match the function's result type
+		} else if (!return_types.empty() && return_types.back() != lille_type::type_unknown) {
+			// "return;" with no value is allowed in the main program and in a
+			// procedure (lille static semantics (e)), but a function must return
+			// a value. Count it as the function's return so error 109 is not
+			// reported as well for the same mistake.
+			function_has_return.back() = true;
+			if (return_types.back() != lille_type::type_func) semantic_error(ret, 87);
+		}
 	} else if (have(symbol::read_sym)) {
 		// Every item read must be a declared, assignable variable.
 		advance(); bool paren = have(symbol::left_paren_sym); if (paren) advance();
@@ -516,8 +631,8 @@ void parser::parse_simple_statement() {
 			expect(symbol::identifier);
 			lille_type t; lille_kind k;
 			if (!ids->lookup(target->get_identifier_value(), t, k)) semantic_error(target, 81);
-			else if (!k.is_kind(lille_kind::variable) && !k.is_kind(lille_kind::ref_param)) semantic_error(target, 85);
-			else if (!is_numeric(t.get_type())) semantic_error(target, 86);
+			else if (!modifiable(k)) semantic_error(target, 85);
+			else if (!is_numeric(t.get_type()) && t.get_type() != lille_type::type_unknown) semantic_error(target, 86);
 			if (!have(symbol::comma_sym)) break;
 			advance();
 		}
@@ -544,7 +659,7 @@ void parser::parse_simple_statement() {
 bool parser::is_expression_start() const {
 	return have(symbol::identifier) || have(symbol::integer) || have(symbol::real_num) || have(symbol::strng) ||
 		have(symbol::true_sym) || have(symbol::false_sym) || have(symbol::not_sym) || have(symbol::odd_sym) ||
-		have(symbol::left_paren_sym) || have(symbol::plus_sym) || have(symbol::minus_sym);
+		have(symbol::left_paren_sym) || have(symbol::plus_sym) || have(symbol::minus_sym) || have(symbol::eof_sym);
 }
 
 // Parses ( expr {, expr} ) and returns the type and assignability of each actual.
@@ -775,10 +890,12 @@ void parser::parse_primary() {
 			else if (typ.get_type() == lille_type::type_proc || typ.get_type() == lille_type::type_prog) semantic_error(name, 91);   // not a value
 			else {
 				last_expr_type = typ.get_type();
-				last_expr_lvalue = kind.is_kind(lille_kind::variable) || kind.is_kind(lille_kind::ref_param);
+				last_expr_lvalue = modifiable(kind);
 			}
 		}
 	}
 	else if (have(symbol::integer) || have(symbol::real_num) || have(symbol::strng) || have(symbol::true_sym) || have(symbol::false_sym)) { last_expr_type = token_type(current); last_expr_lvalue = false; advance(); }
+	// eof is a reserved word of type BOOLEAN (lille type rule "eof -> BOOLEAN").
+	else if (have(symbol::eof_sym)) { last_expr_type = lille_type::type_boolean; last_expr_lvalue = false; advance(); }
 	else { syntax_error("expected an expression primary"); throw abandon_construct{}; }
 }
