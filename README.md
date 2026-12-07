@@ -118,6 +118,9 @@ The `tests/recovery/` directory contains additional tests for Scheme 2.
 | `multiple.lille` | Multiple independent syntax errors |
 | `eof.lille` | Safe recovery at end of input |
 | `mixed.lille` | Integration of syntax recovery and semantic analysis |
+| `feedback_mixed.lille` | Lexical error, missing LOOP recovery, and later READ/WRITELN semantic checks |
+| `missing_is.lille` | Missing IS after a procedure header resumes at the block (FOLLOW of the header) |
+| `missing_colon.lille` | Missing colon in a declaration keeps the declared names, so no false "not declared" errors |
 
 ## Running individual tests
 
