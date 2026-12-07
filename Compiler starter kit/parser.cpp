@@ -509,6 +509,7 @@ void parser::parse_simple_statement() {
 			lille_type t; lille_kind k;
 			if (!ids->lookup(target->get_identifier_value(), t, k)) semantic_error(target, 81);
 			else if (!k.is_kind(lille_kind::variable) && !k.is_kind(lille_kind::ref_param)) semantic_error(target, 85);
+			else if (!is_numeric(t.get_type())) semantic_error(target, 86);
 			if (!have(symbol::comma_sym)) break;
 			advance();
 		}
