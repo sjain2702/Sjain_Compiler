@@ -17,6 +17,12 @@
  * assigned inside a procedure but not inside a function (functions'
  * parameters are read-only); names are entered before the ';' of their
  * declaration so a following pragma trace(v) can find them.
+ * Code Generation phase (bonus): PAL code is generated in the same pass.
+ * As each construct is recognised and type checked, its instructions are
+ * emitted through code_gen (see the "Code generation helpers" section and
+ * the comments marked PAL in each grammar function). The code is always
+ * generated, but compiler.cpp only writes it to a file when no lexical,
+ * syntax or semantic error was found.
  * AI-assisted implementation; review and attribution per course syllabus.
  * Description of modifications (Semantic Analysis phase):
  *   Static semantic analysis is integrated into the parser.
@@ -33,6 +39,8 @@
  */
 #include "parser.h"
 #include <algorithm>
+#include <iomanip>
+#include <sstream>
 
 // Shlok Jain, CSC-4510: Scheme 2 FIRST/FOLLOW recovery and EOF safety.
 using S = symbol;
@@ -72,8 +80,184 @@ const parser::token_set parser::declaration_follow = {S::begin_sym,S::end_sym,S:
 const parser::token_set parser::primary_first = {S::identifier,S::integer,S::real_num,S::strng,S::true_sym,S::false_sym,S::not_sym,S::odd_sym,S::left_paren_sym,S::eof_sym};
 const parser::token_set parser::primary_follow = {S::power_sym,S::asterisk_sym,S::slash_sym,S::and_sym,S::plus_sym,S::minus_sym,S::or_sym,S::ampersand_sym,S::greater_than_sym,S::less_than_sym,S::equals_sym,S::not_equals_sym,S::less_or_equal_sym,S::greater_or_equal_sym,S::in_sym,S::range_sym,S::comma_sym,S::right_paren_sym,S::semicolon_sym,S::then_sym,S::loop_sym,S::end_sym,S::elsif_sym,S::else_sym,S::end_of_program};
 
-parser::parser(scanner* s, error_handler* e, id_table* table) : scan(s), errors(e), current(nullptr), ids(table) {
+parser::parser(scanner* s, error_handler* e, id_table* table, code_gen* code)
+	: scan(s), errors(e), current(nullptr), ids(table), gen(code) {
 	advance();
+}
+
+/* ======================================================================
+ *  Code generation helpers (PAL)
+ *
+ *  Run-time model:
+ *    - Every routine (and the main program) has a frame on the PAL stack.
+ *      Frame level = nesting depth: main program 1, a routine declared in it
+ *      2, and so on. FOR loops do not get a frame; their counter lives in the
+ *      frame of the routine that contains the loop.
+ *    - Inside a frame, parameters come first (displacement 0, 1, ...), then
+ *      the declared variables, then FOR-loop slots.
+ *    - An identifier at frame level V used inside code at frame level C is
+ *      reached with level difference C - V, e.g. LDV C-V D.
+ *    - A REF parameter's cell holds the ADDRESS of the actual variable, so it
+ *      is read with LDV + LDI and written with LDV + STI.
+ *    - Constants take no storage: their value is put straight into the code.
+ * ====================================================================== */
+
+namespace {
+// A loop's list of pending EXIT jumps exists exactly while the loop is parsed,
+// even if a syntax error abandons the loop half way.
+struct loop_guard {
+	std::vector<std::vector<int>>& exits;
+	explicit loop_guard(std::vector<std::vector<int>>& e) : exits(e) { exits.emplace_back(); }
+	~loop_guard() { exits.pop_back(); }
+};
+// Same idea for a routine's frame.
+template <typename T> struct frame_guard {
+	std::vector<T>& frames;
+	explicit frame_guard(std::vector<T>& f) : frames(f) { frames.emplace_back(); }
+	~frame_guard() { frames.pop_back(); }
+};
+
+// Constant values are read back from their PAL text. A constant whose
+// declaration had an error may hold text that is not a number; the program is
+// not written out in that case, so 0 is a safe stand-in (and no exception).
+int int_value(const std::string& text) {
+	try { return std::stoi(text); } catch (...) { return 0; }
+}
+double real_value(const std::string& text) {
+	try { return std::stod(text); } catch (...) { return 0.0; }
+}
+
+std::string real_text(double value) {
+	std::ostringstream text;
+	text << std::setprecision(9) << value;
+	return text.str();
+}
+}
+
+// A new cell in the frame currently being compiled.
+int parser::allocate() {
+	if (frames.empty()) return 0;
+	return frames.back().next_offset++;
+}
+
+// Push the VALUE of a constant, variable or parameter.
+void parser::gen_load(const string& name, lille_type type, lille_kind kind) {
+	if (kind.is_kind(lille_kind::constant)) {
+		// Constants are not stored; their value goes straight into the code.
+		const string value = ids->pal_value(name);
+		switch (type.get_type()) {
+		case lille_type::type_integer: gen->emit("LCI", 0, int_value(value), "Constant " + name + "."); break;
+		case lille_type::type_real: gen->emit_real(real_value(value), "Constant " + name + "."); break;
+		case lille_type::type_string: gen->emit_string(value, "Constant " + name + "."); break;
+		case lille_type::type_boolean:
+			gen->emit_opr(value == "TRUE" ? code_gen::op_true : code_gen::op_false, "Constant " + name + ".");
+			break;
+		default: break;
+		}
+		return;
+	}
+	int level = 0, offset = 0;
+	ids->location(name, level, offset);
+	if (kind.is_kind(lille_kind::ref_param)) {
+		gen->emit("LDV", frame_level() - level, offset, "Load address held by REF parameter " + name + ".");
+		gen->emit("LDI", 0, 0, "Load the value at that address.");
+	} else {
+		gen->emit("LDV", frame_level() - level, offset, "Load " + name + ".");
+	}
+}
+
+// Push the ADDRESS of a variable (actual for a REF formal).
+void parser::gen_address(const string& name, lille_kind kind) {
+	int level = 0, offset = 0;
+	ids->location(name, level, offset);
+	if (kind.is_kind(lille_kind::ref_param))   // already holds an address: pass it on
+		gen->emit("LDV", frame_level() - level, offset, "Pass on the address in REF parameter " + name + ".");
+	else
+		gen->emit("LDA", frame_level() - level, offset, "Load address of " + name + ".");
+}
+
+// The value to store is on top of the stack.
+void parser::gen_store(const string& name, lille_type type, lille_kind kind, lille_type::lille_ty value_type) {
+	gen_convert(value_type, type.get_type());
+	int level = 0, offset = 0;
+	ids->location(name, level, offset);
+	if (kind.is_kind(lille_kind::ref_param)) {
+		gen->emit("LDV", frame_level() - level, offset, "Address held by REF parameter " + name + ".");
+		gen->emit("STI", 0, 0, "Store into " + name + " through its address.");
+	} else {
+		gen->emit("STO", frame_level() - level, offset, "Store into " + name + ".");
+	}
+}
+
+// READ into an integer or real variable. RDI/RDR need a level and
+// displacement, so a REF parameter is read into a scratch cell first and then
+// copied through its address.
+void parser::gen_read(const string& name, lille_type type, lille_kind kind) {
+	const string op = type.is_type(lille_type::type_real) ? "RDR" : "RDI";
+	int level = 0, offset = 0;
+	ids->location(name, level, offset);
+	if (kind.is_kind(lille_kind::ref_param)) {
+		if (frames.back().scratch < 0) frames.back().scratch = allocate();
+		const int scratch = frames.back().scratch;
+		gen->emit(op, 0, scratch, "Read into a scratch cell.");
+		gen->emit("LDV", 0, scratch, "Load the value read.");
+		gen->emit("LDV", frame_level() - level, offset, "Address held by REF parameter " + name + ".");
+		gen->emit("STI", 0, 0, "Store into " + name + " through its address.");
+	} else {
+		gen->emit(op, frame_level() - level, offset, "Read " + name + ".");
+	}
+}
+
+// MST L 0. L is the level difference between the call and the routine's
+// DECLARATION (its body runs one level deeper), so the new frame gets the
+// right static link.
+void parser::gen_mark(const string& routine) {
+	int body_level = 0, entry = 0;
+	ids->location(routine, body_level, entry);
+	gen->emit("MST", frame_level() - (body_level - 1), 0, "Mark stack for call to " + routine + ".");
+}
+
+void parser::gen_call(const string& routine, int actuals) {
+	int body_level = 0, entry = 0;
+	ids->location(routine, body_level, entry);
+	gen->emit("CAL", actuals, entry, "Call " + routine + ".");
+}
+
+// Lille lets an integer be used where a real is expected; PAL needs both to be
+// real, so the integer is converted.
+void parser::gen_convert(lille_type::lille_ty from, lille_type::lille_ty to) {
+	if (from == lille_type::type_integer && to == lille_type::type_real)
+		gen->emit_opr(code_gen::op_int2real, "Convert integer to real.");
+}
+
+// PAL arithmetic and comparisons need operands of exactly the same type.
+// If one side is real and the other integer, convert the integer side.
+void parser::gen_numeric_operands(lille_type::lille_ty lhs, lille_type::lille_ty rhs) {
+	if (lhs == lille_type::type_integer && rhs == lille_type::type_real) {
+		gen->emit_opr(code_gen::op_swap, "Bring the left (integer) operand to the top.");
+		gen->emit_opr(code_gen::op_int2real, "Convert it to real.");
+		gen->emit_opr(code_gen::op_swap, "Put it back.");
+	} else if (lhs == lille_type::type_real && rhs == lille_type::type_integer) {
+		gen->emit_opr(code_gen::op_int2real, "Convert the right operand to real.");
+	}
+}
+
+void parser::gen_literal(token* tok) {
+	switch (tok->get_sym()) {
+	case symbol::integer: gen->emit("LCI", 0, tok->get_integer_value(), "Load integer value."); break;
+	case symbol::real_num: gen->emit_real(tok->get_real_value(), "Load real value."); break;
+	case symbol::strng: gen->emit_string(tok->get_string_value(), "Load string value."); break;
+	case symbol::true_sym: gen->emit_opr(code_gen::op_true, "Load TRUE."); break;
+	case symbol::false_sym: gen->emit_opr(code_gen::op_false, "Load FALSE."); break;
+	default: break;
+	}
+}
+
+// Every EXIT of the innermost loop jumps to the next instruction.
+void parser::patch_loop_exits() {
+	if (loop_exits.empty()) return;
+	for (int jump : loop_exits.back()) gen->patch(jump, gen->next_address());
+	loop_exits.back().clear();
 }
 
 /* ======================================================================
@@ -252,6 +436,7 @@ void parser::restore_context(int scope, size_t routine_depth, int loops) {
     loop_depth = loops;
     pending_parameters.clear();
     parsing_function_params = false;
+    want_address = false;
 }
 
 bool parser::is_type_start() const {
@@ -289,6 +474,7 @@ void parser::parse_program() {
 	ids->insert(program_name->get_identifier_value(), lille_type(lille_type::type_prog), lille_kind(lille_kind::unknown), program_name->get_line_number(), program_name->get_pos_on_line());
 	expect(symbol::is_sym);
 	parse_block(program_name);
+	gen->emit("JMP", 0, 0, "Halt program.");      // PAL: JMP 0 0 is the only normal way to stop
 	expect(symbol::semicolon_sym);
 	expect(symbol::end_of_program);
 	ids->exit_scope();                  // leave scope level 0 (final table printout)
@@ -302,10 +488,22 @@ void parser::parse_program() {
 // (collected by parse_parameter) are inserted first, so they are local to it.
 void parser::parse_block(token* block_name) {
 	ids->enter_scope();
-	for (const auto& p : pending_parameters)
+	// PAL: a block is a new frame. Its parameters were pushed by the caller and
+	// occupy displacements 0 .. n-1; CAL makes the frame start at the first one.
+	frame_guard<frame> new_frame(frames);
+	const int parameters = static_cast<int>(pending_parameters.size());
+	for (const auto& p : pending_parameters) {
 		if (!ids->insert(p.name, lille_type(p.type), lille_kind(p.mode), p.tok->get_line_number(), p.tok->get_pos_on_line()))
 			semantic_error(p.tok, 82);                    // duplicate parameter name
+		ids->set_location(p.name, frame_level(), allocate());
+	}
 	pending_parameters.clear();
+	const string block = block_name->get_sym() == S::identifier ? block_name->get_identifier_value() : "block";
+	// PAL: reserve the local variables (size patched at the end of the block,
+	// when every variable and FOR slot is known), then jump over the code of
+	// any nested routines to this block's statements.
+	const int reserve = gen->emit("INC", 0, 0, "Reserve space for the local variables of " + block + ".");
+	const int skip = gen->emit("JMP", 0, 0, "Jump over nested routines to the statements of " + block + ".");
 	// FIRST(declaration) = { identifier, procedure, function }; BEGIN is the
 	// FOLLOW of declarations and therefore selects the end of this repetition.
     while (!have(S::begin_sym) && !have(S::end_of_program) && !have(S::end_sym)) {
@@ -321,6 +519,7 @@ void parser::parse_block(token* block_name) {
             if (have(S::semicolon_sym)) advance();
         }
     }
+	gen->patch(skip, gen->next_address());   // PAL: the statements start here
 	expect(symbol::begin_sym);
 	parse_statement_list();
 	expect(symbol::end_sym);
@@ -328,7 +527,8 @@ void parser::parse_block(token* block_name) {
 		if (current->get_identifier_value() != block_name->get_identifier_value()) semantic_error(current, 107);
 		advance();
 	}
-	ids->exit_scope();                // prints the symbol table, then drops this scope
+	gen->patch(reserve, frames.back().next_offset - parameters);   // PAL: locals = frame size - parameters
+	ids->exit_scope();               // prints the symbol table, then drops this scope
 }
 
 /* ======================================================================
@@ -383,6 +583,10 @@ void parser::parse_declaration() {
 			if (!valid_header) damaged_headers.insert(name);
 			if (function) ids->set_return_type(name, result);
 			ids->set_signature(name, formal_types, formal_modes);
+			// PAL: the routine's body runs one frame level deeper, and its code
+			// starts at the next instruction (the INC emitted by parse_block).
+			// Known before the body is compiled, so recursive calls work.
+			ids->set_location(name, frame_level() + 1, gen->next_address());
 		}
 
 		// type_unknown marks a procedure; a function whose result type was lost
@@ -399,6 +603,16 @@ void parser::parse_declaration() {
 			while (ids->scope_level() > enclosing_scope) ids->exit_scope(false);
 			if (inserted) ids->remove_from_current_scope(name);
 			throw;
+		}
+		// PAL: a procedure returns when it reaches its end. A function must leave
+		// through RETURN; if it reaches its end, stop with a clear message.
+		if (function) {
+			gen->emit_string("Run-time error: function " + name + " ended without RETURN.", "Function fell off its end.");
+			gen->emit_opr(code_gen::op_write, "Write the message.");
+			gen->emit_opr(code_gen::op_newline, "End the line.");
+			gen->emit("JMP", 0, 0, "Halt program.");
+		} else {
+			gen->emit_opr(code_gen::op_proc_return, "Return from procedure " + name + ".");
 		}
 		bool has_return = function_has_return.back();
 		function_has_return.pop_back();
@@ -417,12 +631,14 @@ void parser::parse_declaration() {
 
 	token* literal = nullptr;
 	bool invalid_sign = false;
+	bool negative_literal = false;
 	string value;
 	token* initializer = current;
 	if (have(symbol::becomes_sym)) {
 		advance();
 		const bool has_sign = have(symbol::plus_sym) || have(symbol::minus_sym);
 		const bool negative = have(symbol::minus_sym);
+		negative_literal = negative;
 		if (has_sign) advance();
 
 		literal = current;
@@ -449,6 +665,11 @@ void parser::parse_declaration() {
 	// They are entered BEFORE the ';' is consumed: consuming it makes the
 	// scanner read the next token, and if that is a pragma such as trace(x),
 	// x must already be in the symbol table. A duplicate keeps the original entry.
+	// PAL operand text for a constant's value ('value' above is rounded to six
+	// decimals for the symbol-table printout, so a real is formatted again).
+	string pal_value = value;
+	if (literal && literal->get_sym() == symbol::real_num)
+		pal_value = (negative_literal ? "-" : "") + real_text(literal->get_real_value());
 	for (token* name : declared_tokens) {
 		if (!ids->insert(name->get_identifier_value(), lille_type(declared_type),
 		                 lille_kind(is_constant ? lille_kind::constant : lille_kind::variable),
@@ -456,7 +677,12 @@ void parser::parse_declaration() {
 			semantic_error(name, 82);
 			continue;
 		}
-		if (literal && is_constant) ids->set_value(name->get_identifier_value(), value);
+		if (literal && is_constant) {
+			ids->set_value(name->get_identifier_value(), value);
+			ids->set_pal_value(name->get_identifier_value(), pal_value);   // PAL: folded into the code
+		}
+		// PAL: a variable gets the next cell of the current frame.
+		if (!is_constant) ids->set_location(name->get_identifier_value(), frame_level(), allocate());
 	}
 	expect(symbol::semicolon_sym);
 	// A damaged declaration's value checks would rest on missing information.
@@ -561,7 +787,14 @@ void parser::parse_statement_list() {
 
 void parser::parse_statement() {
 	if (have(symbol::if_sym)) parse_if_statement();
-	else if (have(symbol::loop_sym)) parse_loop_statement();
+	else if (have(symbol::loop_sym)) {
+		// PAL:  start: body ; JMP start   (only an EXIT leaves the loop)
+		const int start = gen->next_address();
+		loop_guard exits(loop_exits);
+		parse_loop_statement();
+		gen->emit("JMP", 0, start, "Back to the start of the loop.");
+		patch_loop_exits();
+	}
 	else if (have(symbol::for_sym)) parse_for_statement();
 	else if (have(symbol::while_sym)) parse_while_statement();
 	else {
@@ -587,30 +820,56 @@ void parser::parse_simple_statement() {
 			if (declared && !modifiable(lhs_kind)) semantic_error(lhs, 85);
 			advance(); parse_expression();
 			if (declared && !compatible(lhs_type.get_type(), last_expr_type)) semantic_error(lhs, 93);  // LHS/RHS types
+			// PAL: the expression's value is on the stack; store it in the target.
+			if (declared) gen_store(lhs->get_identifier_value(), lhs_type, lhs_kind, last_expr_type);
 		}
 		else if (have(symbol::left_paren_sym)) {
-			actual_params actuals = parse_actual_parameters();
+			// PAL: MST, push the actuals, CAL.
+			const string callee = lhs->get_identifier_value();
+			if (declared) gen_mark(callee);
+			actual_params actuals = parse_actual_parameters(declared ? callee : "");
 			if (declared) {
 				if (lhs_type.get_type() != lille_type::type_proc) semantic_error(lhs, 90);   // must name a procedure
 				else check_call(lhs, actuals);
+				gen_call(callee, static_cast<int>(actuals.types.size()));
 			}
 		}
 		else if (declared) {
 			// Procedure call without an argument list: the procedure must take no parameters.
 			if (lhs_type.get_type() != lille_type::type_proc) semantic_error(lhs, 90);
 			else check_call(lhs, actual_params{});
+			gen_mark(lhs->get_identifier_value());
+			gen_call(lhs->get_identifier_value(), 0);
 		}
 		return;
 	}
 	if (have(symbol::exit_sym)) {
 		token* exit_token = current; advance();
 		if (loop_depth == 0) semantic_error(exit_token, 89);          // EXIT only inside a loop
-		if (have(symbol::when_sym)) { advance(); token* start = current; parse_expression(); require_boolean(start); }
+		if (have(symbol::when_sym)) {
+			advance(); token* start = current; parse_expression(); require_boolean(start);
+			// PAL: JIF jumps when the condition is FALSE (stay in the loop).
+			// JIF does not pop the condition, so it is dropped on both paths.
+			const int stay = gen->emit("JIF", 0, 0, "EXIT WHEN: condition false, stay in the loop.");
+			gen->emit_opr(code_gen::op_drop, "Drop the condition.");
+			const int leave = gen->emit("JMP", 0, 0, "EXIT: leave the loop.");
+			if (!loop_exits.empty()) loop_exits.back().push_back(leave);
+			gen->patch(stay, gen->next_address());
+			gen->emit_opr(code_gen::op_drop, "Drop the condition.");
+		} else {
+			const int leave = gen->emit("JMP", 0, 0, "EXIT: leave the loop.");
+			if (!loop_exits.empty()) loop_exits.back().push_back(leave);
+		}
 	} else if (have(symbol::return_sym)) {
 		token* ret = current;
 		advance();
 		if (is_expression_start()) {
 			parse_expression();
+			// PAL: OPR 1 returns the value on top of the stack to the caller.
+			if (!return_types.empty() && return_types.back() != lille_type::type_unknown) {
+				gen_convert(last_expr_type, return_types.back());
+				gen->emit_opr(code_gen::op_func_return, "RETURN: function result.");
+			}
 			if (!function_has_return.empty()) function_has_return.back() = true;
 			if (return_types.empty() || return_types.back() == lille_type::type_unknown) semantic_error(ret, 88);   // procedures/main cannot return a value
 			else if (return_types.back() != lille_type::type_func &&
@@ -622,6 +881,10 @@ void parser::parse_simple_statement() {
 			// reported as well for the same mistake.
 			function_has_return.back() = true;
 			if (return_types.back() != lille_type::type_func) semantic_error(ret, 87);
+		} else if (return_types.empty()) {
+			gen->emit("JMP", 0, 0, "RETURN in the main program: halt.");
+		} else {
+			gen->emit_opr(code_gen::op_proc_return, "RETURN from procedure.");
 		}
 	} else if (have(symbol::read_sym)) {
 		// Every item read must be a declared, assignable variable.
@@ -633,6 +896,7 @@ void parser::parse_simple_statement() {
 			if (!ids->lookup(target->get_identifier_value(), t, k)) semantic_error(target, 81);
 			else if (!modifiable(k)) semantic_error(target, 85);
 			else if (!is_numeric(t.get_type()) && t.get_type() != lille_type::type_unknown) semantic_error(target, 86);
+			else if (target->get_sym() == S::identifier) gen_read(target->get_identifier_value(), t, k);   // PAL: RDI / RDR
 			if (!have(symbol::comma_sym)) break;
 			advance();
 		}
@@ -647,11 +911,13 @@ void parser::parse_simple_statement() {
 				if (last_expr_type != lille_type::type_unknown &&
 				    last_expr_type != lille_type::type_string && !is_numeric(last_expr_type))
 					semantic_error(item, 84);
+				gen->emit_opr(code_gen::op_write, "Write the value.");   // PAL: OPR 20 writes and pops
 				if (!have(symbol::comma_sym)) break;
 				advance();
 			}
 		}
 		if (paren) expect(symbol::right_paren_sym);
+		if (writeln) gen->emit_opr(code_gen::op_newline, "WRITELN: end the line.");
 	} else if (have(symbol::null_sym)) advance();
 	else { syntax_error("expected a simple statement"); throw abandon_construct{}; }
 }
@@ -664,26 +930,69 @@ bool parser::is_expression_start() const {
 
 // Parses ( expr {, expr} ) and returns the type and assignability of each actual.
 // The result is local to this call so nested calls cannot overwrite it.
-parser::actual_params parser::parse_actual_parameters() {
+// PAL: 'callee' (empty if unknown) tells how each actual is passed:
+//   VALUE formal -> push the value (converted to real if the formal is real),
+//   REF formal   -> push the variable's address.
+parser::actual_params parser::parse_actual_parameters(const string& callee) {
 	actual_params actuals;
+	vector<lille_type::lille_ty> callee_types;
+	vector<lille_kind::lille_knd> callee_modes;
+	if (!callee.empty()) ids->signature(callee, callee_types, callee_modes);
+	const bool predefined = !callee.empty() && ids->is_predefined(callee);
+
+	auto parse_one = [&]() {
+		const size_t i = actuals.types.size();
+		const bool by_reference = i < callee_modes.size() && callee_modes[i] == lille_kind::ref_param;
+		want_address = by_reference;
+		parse_expression();
+		want_address = false;
+		actuals.types.push_back(last_expr_type); actuals.lvalues.push_back(last_expr_lvalue);
+		if (by_reference) return;
+		if (predefined) {
+			// The predefined functions accept any ARITH value, but their PAL code
+			// converts exactly one type: int2real / int2string need an integer,
+			// real2int / real2string need a real.
+			const bool needs_integer = callee == "INT2REAL" || callee == "INT2STRING";
+			if (needs_integer && last_expr_type == lille_type::type_real)
+				gen->emit_opr(code_gen::op_real2int, "Argument must be an integer.");
+			else if (!needs_integer && last_expr_type == lille_type::type_integer)
+				gen->emit_opr(code_gen::op_int2real, "Argument must be a real.");
+		} else if (i < callee_types.size()) {
+			gen_convert(last_expr_type, callee_types[i]);
+		}
+	};
+
 	expect(symbol::left_paren_sym);
 	if (!have(symbol::right_paren_sym)) {
-		parse_expression(); actuals.types.push_back(last_expr_type); actuals.lvalues.push_back(last_expr_lvalue);
-		while (have(symbol::comma_sym)) { advance(); parse_expression(); actuals.types.push_back(last_expr_type); actuals.lvalues.push_back(last_expr_lvalue); }
+		parse_one();
+		while (have(symbol::comma_sym)) { advance(); parse_one(); }
 	}
 	expect(symbol::right_paren_sym);
 	return actuals;
 }
 
+// PAL for  IF c1 THEN s1 ELSIF c2 THEN s2 ELSE s3 END IF:
+//        c1 ; JIF L1 ; drop ; s1 ; JMP end
+//   L1:  drop ; c2 ; JIF L2 ; drop ; s2 ; JMP end
+//   L2:  drop ; s3
+//   end:
+// JIF jumps when the condition is FALSE and leaves it on the stack, so it is
+// dropped on both paths. The JIF and JMP targets are back-patched.
 void parser::parse_if_statement() {
-	auto parse_branch = [this]() {
+	vector<int> to_end;   // the JMP at the end of each THEN part
+	auto parse_branch = [this, &to_end]() {
 		const unsigned before = syntax_count;
 		token* condition = current;
 		parse_expression();
 		expect(S::then_sym);
 		// Only check the condition's type after recognizing a complete header.
 		if (syntax_count == before) require_boolean(condition);
+		const int if_false = gen->emit("JIF", 0, 0, "IF: condition false, go to the next part.");
+		gen->emit_opr(code_gen::op_drop, "Drop the condition.");
 		parse_statement_list();
+		to_end.push_back(gen->emit("JMP", 0, 0, "Skip the rest of the IF."));
+		gen->patch(if_false, gen->next_address());
+		gen->emit_opr(code_gen::op_drop, "Drop the condition.");
 	};
 
 	expect(S::if_sym);
@@ -696,6 +1005,7 @@ void parser::parse_if_statement() {
 		advance();
 		parse_statement_list();
 	}
+	for (int jump : to_end) gen->patch(jump, gen->next_address());
 	expect(S::end_sym);
 	expect(S::if_sym);
 }
@@ -727,30 +1037,77 @@ void parser::parse_loop_statement() {
 // The range is evaluated in the ENCLOSING scope; the loop variable (an INTEGER
 // of kind FOR_IDENT, not assignable) lives in its own scope that exists only
 // while the loop body is parsed.
+//
+// PAL: the loop counter and the final value get two cells in the current
+// frame (FOR loops do not open a new frame). For  FOR i IN a .. b:
+//         a ; STO i ; b ; STO limit
+//   test: LDV i ; LDV limit ; OPR <= ; JIF done ; drop
+//         body
+//         LDV i ; LCI 1 ; OPR + ; STO i ; JMP test
+//   done: drop
+// REVERSE starts at b, counts down and tests >= a. EXITs jump past "done".
 void parser::parse_for_statement() {
 	expect(symbol::for_sym); token* loop_name = current; expect(symbol::identifier);
 	expect(symbol::in_sym);
-	if (have(symbol::reverse_sym)) advance();
-	parse_range();
+	const bool reverse = have(symbol::reverse_sym);
+	if (reverse) advance();
+	const int counter = allocate();
+	const int limit = allocate();
+	parse_range(
+		[&]() { gen->emit("STO", 0, reverse ? limit : counter, reverse ? "FOR: store the final value." : "FOR: store the start value in the counter."); },
+		[&]() { gen->emit("STO", 0, reverse ? counter : limit, reverse ? "FOR: store the start value in the counter." : "FOR: store the final value."); });
 	ids->enter_scope();
 	if (!ids->insert(loop_name->get_identifier_value(), lille_type(lille_type::type_integer), lille_kind(lille_kind::for_ident), loop_name->get_line_number(), loop_name->get_pos_on_line())) semantic_error(loop_name, 82);
-	parse_loop_statement();
+	ids->set_location(loop_name->get_identifier_value(), frame_level(), counter);
+
+	const int test = gen->emit("LDV", 0, counter, "FOR: load the counter.");
+	gen->emit("LDV", 0, limit, "FOR: load the final value.");
+	gen->emit_opr(reverse ? code_gen::op_ge : code_gen::op_le, reverse ? "FOR: counter >= final value?" : "FOR: counter <= final value?");
+	const int done = gen->emit("JIF", 0, 0, "FOR: finished, leave the loop.");
+	gen->emit_opr(code_gen::op_drop, "Drop the test.");
+	{
+		loop_guard exits(loop_exits);
+		parse_loop_statement();
+		gen->emit("LDV", 0, counter, "FOR: load the counter.");
+		gen->emit("LCI", 0, 1, "FOR: step of 1.");
+		gen->emit_opr(reverse ? code_gen::op_sub : code_gen::op_add, reverse ? "FOR: count down." : "FOR: count up.");
+		gen->emit("STO", 0, counter, "FOR: store the counter.");
+		gen->emit("JMP", 0, test, "FOR: test again.");
+		gen->patch(done, gen->next_address());
+		gen->emit_opr(code_gen::op_drop, "Drop the test.");
+		patch_loop_exits();
+	}
 	ids->exit_scope();
 }
 
+// PAL:  test: condition ; JIF done ; drop ; body ; JMP test
+//       done: drop                     (EXITs jump past this drop)
 void parser::parse_while_statement() {
-	expect(symbol::while_sym); token* start = current; parse_expression(); require_boolean(start); parse_loop_statement();
+	expect(symbol::while_sym);
+	const int test = gen->next_address();
+	token* start = current; parse_expression(); require_boolean(start);
+	const int done = gen->emit("JIF", 0, 0, "WHILE: condition false, leave the loop.");
+	gen->emit_opr(code_gen::op_drop, "Drop the condition.");
+	loop_guard exits(loop_exits);
+	parse_loop_statement();
+	gen->emit("JMP", 0, test, "WHILE: test the condition again.");
+	gen->patch(done, gen->next_address());
+	gen->emit_opr(code_gen::op_drop, "Drop the condition.");
+	patch_loop_exits();
 }
 
 // range ::= simple-expression .. simple-expression   (both bounds INTEGER, #104)
-void parser::parse_range() {
+// PAL: the caller says what to do with each bound once its value is on the stack.
+void parser::parse_range(const std::function<void()>& after_lower, const std::function<void()>& after_upper) {
 	token* start = current;
 	parse_simple_expression();
 	if (last_expr_type != lille_type::type_integer && last_expr_type != lille_type::type_unknown) semantic_error(start, 104);
+	if (after_lower) after_lower();
 	expect(symbol::range_sym);
 	start = current;
 	parse_simple_expression();
 	if (last_expr_type != lille_type::type_integer && last_expr_type != lille_type::type_unknown) semantic_error(start, 104);
+	if (after_upper) after_upper();
 }
 
 /* ======================================================================
@@ -765,19 +1122,40 @@ bool parser::is_addop() const { return have(symbol::plus_sym) || have(symbol::mi
 bool parser::is_multop() const { return have(symbol::asterisk_sym) || have(symbol::slash_sym); }
 
 // expression ::= simple-expression [ relop simple-expression | IN range ]   -> BOOLEAN when a relation is present
+// PAL: both operands are on the stack; one OPR compares them (10 to 15).
+//      x IN a .. b  becomes  x >= a AND x <= b, with x duplicated first.
 void parser::parse_expression() {
     unsigned before = syntax_count;
 	parse_simple_expression();
 	if (is_relop()) {
-		auto lhs = last_expr_type; token* op = current; advance(); parse_simple_expression();
+		auto lhs = last_expr_type; token* op = current; const auto relop = current->get_sym(); advance(); parse_simple_expression();
 		// Operands must have matching types (an integer may be compared with a real).
 		if (!compatible(lhs, last_expr_type) && !compatible(last_expr_type, lhs)) semantic_error(op, 114);
+		gen_numeric_operands(lhs, last_expr_type);
+		switch (relop) {
+		case symbol::equals_sym: gen->emit_opr(code_gen::op_eq, "Compare: =."); break;
+		case symbol::not_equals_sym: gen->emit_opr(code_gen::op_ne, "Compare: <>."); break;
+		case symbol::less_than_sym: gen->emit_opr(code_gen::op_lt, "Compare: <."); break;
+		case symbol::greater_or_equal_sym: gen->emit_opr(code_gen::op_ge, "Compare: >=."); break;
+		case symbol::greater_than_sym: gen->emit_opr(code_gen::op_gt, "Compare: >."); break;
+		default: gen->emit_opr(code_gen::op_le, "Compare: <=."); break;
+		}
 		last_expr_type = lille_type::type_boolean; last_expr_lvalue = false;
 	}
 	else if (have(symbol::in_sym)) {
 		token* op = current;
 		if (last_expr_type != lille_type::type_integer && last_expr_type != lille_type::type_unknown) semantic_error(op, 102);
-		advance(); parse_range();
+		advance();
+		gen->emit_opr(code_gen::op_dup, "IN: keep a copy of the value.");
+		parse_range(
+			[this]() {
+				gen->emit_opr(code_gen::op_ge, "IN: value >= lower bound?");
+				gen->emit_opr(code_gen::op_swap, "IN: bring the value copy to the top.");
+			},
+			[this]() {
+				gen->emit_opr(code_gen::op_le, "IN: value <= upper bound?");
+				gen->emit_opr(code_gen::op_and, "IN: both must hold.");
+			});
 		last_expr_type = lille_type::type_boolean; last_expr_lvalue = false;
 	}
     if (syntax_count != before) { last_expr_type = lille_type::type_unknown; last_expr_lvalue = false; }
@@ -790,11 +1168,14 @@ void parser::parse_simple_expression() {
 		token* op = current; auto lhs = last_expr_type; advance(); parse_expr2();
 		bool known = lhs != lille_type::type_unknown && last_expr_type != lille_type::type_unknown;
 		if (known && (lhs != lille_type::type_string || last_expr_type != lille_type::type_string)) semantic_error(op, 115);
+		gen->emit_opr(code_gen::op_concat, "Concatenate strings.");   // PAL: OPR 8
 		last_expr_type = known ? lille_type::type_string : lille_type::type_unknown; last_expr_lvalue = false;
 	}
 }
 
 // expr2 ::= term { (+ | - | OR) term }
+// PAL: postfix order. The left operand's code is already emitted, the right
+// operand's code follows, then the operator's OPR (3, 4 or 30).
 void parser::parse_expr2() {
 	parse_term();
 	while (is_addop() || have(symbol::or_sym)) {
@@ -802,14 +1183,20 @@ void parser::parse_expr2() {
 		if (oper == symbol::or_sym) {
 			bool known = lhs != lille_type::type_unknown && last_expr_type != lille_type::type_unknown;
 			if (known && (lhs != lille_type::type_boolean || last_expr_type != lille_type::type_boolean)) semantic_error(op, 103);
+			gen->emit_opr(code_gen::op_or, "Logical OR.");
 			last_expr_type = known ? lille_type::type_boolean : lille_type::type_unknown;
 		}
-		else last_expr_type = arithmetic_result(op, lhs, last_expr_type);
+		else {
+			gen_numeric_operands(lhs, last_expr_type);
+			gen->emit_opr(oper == symbol::plus_sym ? code_gen::op_add : code_gen::op_sub, oper == symbol::plus_sym ? "Add." : "Subtract.");
+			last_expr_type = arithmetic_result(op, lhs, last_expr_type);
+		}
 		last_expr_lvalue = false;
 	}
 }
 
 // term ::= factor { (* | / | AND) factor }
+// PAL: OPR 5, 6 or 29 after both operands.
 void parser::parse_term() {
 	parse_factor();
 	while (is_multop() || have(symbol::and_sym)) {
@@ -817,20 +1204,28 @@ void parser::parse_term() {
 		if (oper == symbol::and_sym) {
 			bool known = lhs != lille_type::type_unknown && last_expr_type != lille_type::type_unknown;
 			if (known && (lhs != lille_type::type_boolean || last_expr_type != lille_type::type_boolean)) semantic_error(op, 103);
+			gen->emit_opr(code_gen::op_and, "Logical AND.");
 			last_expr_type = known ? lille_type::type_boolean : lille_type::type_unknown;
 		}
-		else last_expr_type = arithmetic_result(op, lhs, last_expr_type);
+		else {
+			gen_numeric_operands(lhs, last_expr_type);
+			gen->emit_opr(oper == symbol::asterisk_sym ? code_gen::op_mul : code_gen::op_div, oper == symbol::asterisk_sym ? "Multiply." : "Divide.");
+			last_expr_type = arithmetic_result(op, lhs, last_expr_type);
+		}
 		last_expr_lvalue = false;
 	}
 }
 
 // factor ::= (+|-) primary | primary [ ** primary ]
+// PAL: unary minus is OPR 2 (negate); ** is OPR 7, whose exponent must be an
+// integer and whose result has the type of the base, just like Lille.
 void parser::parse_factor() {
 	// The factor alternatives are LL(1): unary addop starts only the signed
 	// primary alternative; all other factor starts are in FIRST(primary).
 	if (is_addop()) {
-		token* op = current; advance(); parse_primary();
+		token* op = current; const bool negate = have(symbol::minus_sym); advance(); parse_primary();
 		if (!is_numeric(last_expr_type) && last_expr_type != lille_type::type_unknown) { semantic_error(op, 116); last_expr_type = lille_type::type_unknown; }
+		if (negate) gen->emit_opr(code_gen::op_negate, "Negate.");
 		last_expr_lvalue = false;
 		return;
 	}
@@ -843,11 +1238,16 @@ void parser::parse_factor() {
 		else if (!is_numeric(lhs)) { semantic_error(op, 116); last_expr_type = lille_type::type_unknown; }
 		else if (last_expr_type != lille_type::type_integer) { semantic_error(op, 119); last_expr_type = lille_type::type_unknown; }
 		else last_expr_type = lhs;
+		gen->emit_opr(code_gen::op_power, "Exponentiation.");
 		last_expr_lvalue = false;
 	}
 }
 
 void parser::parse_primary() {
+	// PAL: an actual for a REF formal needs an address. The request is taken
+	// here, by the first primary of that actual, so inner primaries never see it.
+	const bool address_wanted = want_address;
+	want_address = false;
     if (!test_and_skip(primary_first, primary_follow, "expected an expression primary")) {
         last_expr_type = lille_type::type_unknown;
         last_expr_lvalue = false;
@@ -859,6 +1259,8 @@ void parser::parse_primary() {
 		token* unary = current; auto op = current->get_sym(); advance(); parse_expression();
 		if (op == symbol::not_sym && last_expr_type != lille_type::type_boolean && last_expr_type != lille_type::type_unknown) semantic_error(unary, 103);
 		else if (op == symbol::odd_sym && last_expr_type != lille_type::type_integer && last_expr_type != lille_type::type_unknown) semantic_error(unary, 102);
+		if (op == symbol::not_sym) gen->emit_opr(code_gen::op_not, "Logical NOT.");
+		else gen->emit_opr(code_gen::op_odd, "ODD.");
 		last_expr_type = lille_type::type_boolean; last_expr_lvalue = false;
 	}
 	else if (have(symbol::left_paren_sym)) {
@@ -867,35 +1269,52 @@ void parser::parse_primary() {
 	}
 	else if (have(symbol::identifier)) {
 		token* name = current; lille_type typ; lille_kind kind;
-		bool declared = ids->lookup(name->get_identifier_value(), typ, kind);
+		const string id = name->get_identifier_value();
+		bool declared = ids->lookup(id, typ, kind);
 		if (!declared) semantic_error(name, 81);                      // identifier not declared
 		advance();
 		last_expr_type = lille_type::type_unknown; last_expr_lvalue = false;
 		if (have(symbol::left_paren_sym)) {
 			// identifier ( actuals )  : must be a function call.
-			actual_params actuals = parse_actual_parameters();
+			// PAL: MST, actuals, CAL; OPR 1 in the function leaves the result on the stack.
+			if (declared) gen_mark(id);
+			actual_params actuals = parse_actual_parameters(declared ? id : "");
 			if (declared) {
 				if (typ.get_type() != lille_type::type_func) semantic_error(name, 121);
-				else { check_call(name, actuals); last_expr_type = ids->function_return_type(name->get_identifier_value()); }
+				else { check_call(name, actuals); last_expr_type = ids->function_return_type(id); }
+				gen_call(id, static_cast<int>(actuals.types.size()));
 			}
 		}
 		else if (declared) {
 			if (typ.get_type() == lille_type::type_func) {
 				// A function without an argument list is a call with no arguments: only legal if it has no parameters.
 				vector<lille_type::lille_ty> expected; vector<lille_kind::lille_knd> modes;
-				ids->signature(name->get_identifier_value(), expected, modes);
+				ids->signature(id, expected, modes);
 				if (!expected.empty()) semantic_error(name, 121);
-				else last_expr_type = ids->function_return_type(name->get_identifier_value());
+				else last_expr_type = ids->function_return_type(id);
+				gen_mark(id);
+				gen_call(id, 0);
 			}
 			else if (typ.get_type() == lille_type::type_proc || typ.get_type() == lille_type::type_prog) semantic_error(name, 91);   // not a value
 			else {
 				last_expr_type = typ.get_type();
 				last_expr_lvalue = modifiable(kind);
+				// PAL: push the address (REF actual) or the value.
+				if (address_wanted && !kind.is_kind(lille_kind::constant)) gen_address(id, kind);
+				else gen_load(id, typ, kind);
 			}
 		}
 	}
-	else if (have(symbol::integer) || have(symbol::real_num) || have(symbol::strng) || have(symbol::true_sym) || have(symbol::false_sym)) { last_expr_type = token_type(current); last_expr_lvalue = false; advance(); }
+	else if (have(symbol::integer) || have(symbol::real_num) || have(symbol::strng) || have(symbol::true_sym) || have(symbol::false_sym)) {
+		last_expr_type = token_type(current); last_expr_lvalue = false;
+		gen_literal(current);   // PAL: LCI, LCR, LCS, or OPR 17 / 18 for TRUE / FALSE
+		advance();
+	}
 	// eof is a reserved word of type BOOLEAN (lille type rule "eof -> BOOLEAN").
-	else if (have(symbol::eof_sym)) { last_expr_type = lille_type::type_boolean; last_expr_lvalue = false; advance(); }
+	else if (have(symbol::eof_sym)) {
+		last_expr_type = lille_type::type_boolean; last_expr_lvalue = false;
+		gen->emit_opr(code_gen::op_eof, "EOF: is the input finished?");   // PAL: OPR 19
+		advance();
+	}
 	else { syntax_error("expected an expression primary"); throw abandon_construct{}; }
 }

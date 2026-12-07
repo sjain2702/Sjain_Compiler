@@ -28,6 +28,13 @@
  *   When pragma error_limit(n) aborts compilation, the listing file is still
  *   produced and the n reported errors are counted.
  *
+ * Code Generation phase (bonus)
+ *   A code_gen object is created and handed to the parser, which fills it
+ *   with PAL instructions while it compiles. The PAL file is written only when
+ *   NO lexical, syntax or semantic error was found; otherwise no code file is
+ *   produced, and an old one with the same name is removed, so the PAL code
+ *   of an invalid program is never presented as executable output.
+ *
  * Written using C++20.
  *         g++ -std=c++20 -o lille compiler.ccp
  *
@@ -57,7 +64,7 @@
 #include "parser.h"
 #include "symbol.h"
 #include "error_handler.h"
-//#include "code_gen.h"
+#include "code_gen.h"
 #include "id_table.h"
 
 using namespace std;
@@ -77,7 +84,7 @@ error_handler* err;								// error handler object
 scanner* scan;									// scanner object
 //parser* parse;									// parser object
 id_table* id_tab = NULL;								// symbol table object
-//code_gen* code;									// code generator
+code_gen* code = NULL;							// code generator
 
 bool process_command_line(int argc, char *argv[]) {
 	// Process the command line and identify flags that are set and any filenames provided.
@@ -177,8 +184,11 @@ bool process_command_line(int argc, char *argv[]) {
 		}
 		else
 		{
-			root_filename = source_filename.substr(0, source_filename.find(".")); 	// The root filename is up to the first "." character
-																					// or the whole name if not present.
+			// The root filename is up to the first "." of the file name itself, so a
+			// path such as ./tests/x.lille keeps its folders (Code Generation phase fix).
+			const size_t slash = source_filename.find_last_of("/\\");
+			const size_t dot = source_filename.find(".", slash == string::npos ? 0 : slash + 1);
+			root_filename = source_filename.substr(0, dot);	// or the whole name if there is no "."
 			listing_filename = root_filename + ".lis";		// Append ".lis" to the end of the root filename.
 			if (!cflag)
 				code_filename = root_filename + ".pal";			// Append ".pal" tp the end of the root filename.
@@ -216,7 +226,8 @@ bool process_command_line(int argc, char *argv[]) {
 
 			id_tab = new id_table(err);
 			scan = new scanner(source_filename, id_tab, err);
-			parser parse(scan, err, id_tab);
+			code = new code_gen();
+			parser parse(scan, err, id_tab, code);
 			parse.parse_program();
 
 
@@ -231,6 +242,16 @@ bool process_command_line(int argc, char *argv[]) {
 			// Compile the source code
 			
 			// Generate the PAL code file, if no errors were detected.
+			if (err->error_count() == 0) {
+				if (code->write(code_filename))
+					cout << "PAL code written to " << code_filename << " (" << code->size() << " instructions)." << endl;
+				else
+					cerr << "Could not write the PAL code file " << code_filename << "." << endl;
+			} else {
+				std::error_code ignored;
+				filesystem::remove(code_filename, ignored);   // never leave stale PAL code behind
+				cout << "No PAL code generated because errors were found." << endl;
+			}
 
 			// Generate a listing, if required.
 			if (listing_required)
@@ -249,8 +270,10 @@ bool process_command_line(int argc, char *argv[]) {
 			{
 				// Empty message: pragma error_limit(n) stopped compilation.
 				// The listing file must still be produced.
-				if (listing_required)
+ 				if (listing_required)
 					err->generate_listing();
+				std::error_code ignored;
+				filesystem::remove(code_filename, ignored);   // no PAL code for an aborted compilation
 				cout << "Compilation aborted with " << err->error_count() << " errors found." << endl;
 			}
 			return 1;
