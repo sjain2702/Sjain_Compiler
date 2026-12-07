@@ -94,6 +94,26 @@ bool id_table::insert(const string& name, lille_type type, lille_kind kind, int 
 	return true;
 }
 
+// Remove a provisional declaration from the current BST. Promote the
+// left subtree when present, attaching the right subtree to its largest node.
+void id_table::remove_from_current_scope(const string& name) {
+	if (current_scope < 0) return;
+	entry** link = &roots[current_scope];
+	while (*link && (*link)->name != name)
+		link = name < (*link)->name ? &(*link)->left : &(*link)->right;
+	if (!*link) return;
+
+	entry* removed = *link;
+	*link = removed->right;
+	if (removed->left) {
+		*link = removed->left;
+		entry* largest = removed->left;
+		while (largest->right) largest = largest->right;
+		largest->right = removed->right;
+	}
+	delete removed;
+}
+
 // Post-order deletion of a whole BST.
 void id_table::free_tree(entry* root) {
 	if (!root) return;
