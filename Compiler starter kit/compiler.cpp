@@ -1,4 +1,4 @@
- /*************************************************************************************************
+/*************************************************************************************************
  *
  * lille Compiler
  *
@@ -20,6 +20,11 @@
  *   The parser (with integrated static semantic checks) drives the id_table;
  *   the table prints itself every time a scope is exited, so no extra code is
  *   needed here beyond constructing the table and running the parser.
+ *
+ * Error Recovery phase modifications
+ *   main() now also catches the plain string exceptions thrown by the starter
+ *   error_handler (for example, a missing source file), so the compiler
+ *   reports the problem and exits cleanly instead of aborting.
  *
  * Written using C++20.
  *         g++ -std=c++20 -o lille compiler.ccp
@@ -243,6 +248,11 @@ bool process_command_line(int argc, char *argv[]) {
 		catch (exception &e)
 		{
 			cerr << "Exception: " << e.what() << endl;
+			return 1;
+		}
+		catch (const string &msg)    // the starter error_handler throws plain strings
+		{
+			cerr << "Exception: " << msg << endl;
 			return 1;
 		}
 
