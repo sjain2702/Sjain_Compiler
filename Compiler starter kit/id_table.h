@@ -9,6 +9,9 @@
  * Modified for the Semantic Analysis phase
  * Student : Shlok Jain
  * Course  : CSC-4510
+ * Completed Compiler: trace flag per entry and a debug(on/off) flag for pragmas;
+ * the predefined functions follow the lille handout (real2int, int2real,
+ * int2string, real2string, each taking an ARITH argument).
  *
  * Error Recovery phase: allow abnormal scope cleanup without a normal-exit dump.
  * Description of modifications:
@@ -57,6 +60,7 @@ private:
 		vector<lille_kind::lille_knd> parameter_modes;  // routines: VALUE_PARAM / REF_PARAM
 		lille_type::lille_ty return_type = lille_type::type_unknown; // functions only
 		bool predefined = false;          // true for built-in library routines
+		bool traced = false;              // set by pragma trace(v), cleared by untrace(v)
 		entry(const string& n, lille_type t, lille_kind k, int s, int l, int p, const string& v)
 			: name(n), type(t), kind(k), scope(s), line(l), position(p), value(v) {}
 	};
@@ -64,6 +68,7 @@ private:
 	static constexpr int MAX_SCOPES = 128;
 	entry* roots[MAX_SCOPES]{};      // roots[level] = BST of identifiers declared at that level
 	int current_scope = -1;          // innermost active scope level (-1 = none yet)
+	bool trace_all = false;          // pragma debug(on): trace every variable
 	error_handler* error;
 
 	entry* find_in_scope(entry* root, const string& name) const;   // BST search in ONE scope
@@ -91,6 +96,11 @@ public:
 	void set_return_type(const string& name, lille_type::lille_ty type);
 	lille_type::lille_ty function_return_type(const string& name) const;
 	void declare_builtins();                    // pre-declare the Lille library functions in the current scope
+	// Pragmas trace(v) / untrace(v): returns 0 on success, 81 if v is not declared
+	// and in scope, 72 if v is not a variable or parameter.
+	int set_trace(const string& name, bool on);
+	void set_trace_all(bool on);                // pragma debug(on) / debug(off)
+	bool tracing_all() const;
 };
 
 #endif /* ID_TABLE_H_ */
