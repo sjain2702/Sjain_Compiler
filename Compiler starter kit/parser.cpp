@@ -536,11 +536,28 @@ parser::actual_params parser::parse_actual_parameters() {
 }
 
 void parser::parse_if_statement() {
-	token* start;
-	expect(symbol::if_sym); start = current; parse_expression(); require_boolean(start); expect(symbol::then_sym); parse_statement_list();
-	while (have(symbol::elsif_sym)) { advance(); start = current; parse_expression(); require_boolean(start); expect(symbol::then_sym); parse_statement_list(); }
-	if (have(symbol::else_sym)) { advance(); parse_statement_list(); }
-	expect(symbol::end_sym); expect(symbol::if_sym);
+	auto parse_branch = [this]() {
+		const unsigned before = syntax_count;
+		token* condition = current;
+		parse_expression();
+		expect(S::then_sym);
+		// Only check the condition's type after recognizing a complete header.
+		if (syntax_count == before) require_boolean(condition);
+		parse_statement_list();
+	};
+
+	expect(S::if_sym);
+	parse_branch();
+	while (have(S::elsif_sym)) {
+		advance();
+		parse_branch();
+	}
+	if (have(S::else_sym)) {
+		advance();
+		parse_statement_list();
+	}
+	expect(S::end_sym);
+	expect(S::if_sym);
 }
 
 void parser::parse_loop_statement() {
