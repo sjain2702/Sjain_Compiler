@@ -1,0 +1,5 @@
+-- EXPECT: 84
+program t is
+begin
+  writeln true;
+end t;
