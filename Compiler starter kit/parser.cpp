@@ -126,7 +126,14 @@ void parser::check_call(token* name, const actual_params& actuals) {
 
 bool parser::have(symbol::symbol_type s) const { return scan->have(s); }
 
-void parser::advance() { if (!current || !have(S::end_of_program)) current = scan->get_token(); }
+void parser::advance() {
+    if (current && have(S::end_of_program)) return;
+    // The scanner has already diagnosed Nul tokens from unrecognized input.
+    // Keep looking for a grammar token so recovery starts at that token.
+    do {
+        current = scan->get_token();
+    } while (current->get_sym() == S::nul);
+}
 
 void parser::syntax_error(const string& expected) {
     // A synchronization token may be seen by several callers; report it once.
@@ -320,6 +327,7 @@ void parser::parse_declaration() {
 	token* literal = nullptr;
 	bool invalid_sign = false;
 	string value;
+	token* initializer = current;
 	if (have(symbol::becomes_sym)) {
 		advance();
 		const bool has_sign = have(symbol::plus_sym) || have(symbol::minus_sym);
@@ -355,11 +363,12 @@ void parser::parse_declaration() {
 			semantic_error(name, 82);
 			continue;
 		}
-		if (literal) ids->set_value(name->get_identifier_value(), value);
+		if (literal && is_constant) ids->set_value(name->get_identifier_value(), value);
 	}
 
 	if (literal) {
-		if (invalid_sign || !compatible(declared_type, token_type(literal)))
+		if (!is_constant) semantic_error(initializer, 126);
+		else if (invalid_sign || !compatible(declared_type, token_type(literal)))
 			semantic_error(literal, 111);
 	} else if (is_constant) {
 		semantic_error(terminator, 110);
