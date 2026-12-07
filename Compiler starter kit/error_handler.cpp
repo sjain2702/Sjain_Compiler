@@ -10,6 +10,8 @@
  * Reports lexical, syntax, and semantic errors with full messages and source locations.
  * Error Recovery phase: added message 127 so a missing exponent sign (12E3)
  * is reported as exactly that, not as missing exponent digits.
+ * Completed Compiler: pragma error_limit(n) aborts compilation after n errors,
+ * and generate_listing() writes the numbered source with its errors (-l flag).
  */
 
 
@@ -73,7 +75,7 @@ error_handler::error_handler(string source_file_name, string list_file_name)
 {
 	listing_required = true;
 	error_num = 0;
-	listing_required = true;
+	err_list = NULL;			// was left uninitialized in the starter code
 	listing_filename = list_file_name;
 	initialize_error_messages();
 	error_limit = 10000;
@@ -222,13 +224,14 @@ void error_handler::initialize_error_messages()
 }
 
 
-void error_handler::add_error_to_list(int line, int pos, int err)
+void error_handler::add_error_to_list(int line, int pos, int err, const string& message)
 // Add error details to list so it can be added to listing file later.
 {
 	error_list* next_err = new error_list;
 	next_err->line_no = line;
 	next_err->pos_no = pos;
 	next_err->err_no = err;
+	next_err->message = message;
 	next_err->next = NULL;
 
 	error_list* temp1;
@@ -277,7 +280,16 @@ void error_handler::report(int line, int position, int code,
 		cerr << category << " error (line " << line;
 		if (position >= 0) cerr << ", position " << position;
 		cerr << "): " << message << endl;
-		add_error_to_list(line, position, code);
+		add_error_to_list(line, position, code, message);
+	}
+	else
+	{
+		// pragma error_limit(n): more than n errors aborts compilation, so no
+		// further errors are detected or flagged. compiler.cpp catches this,
+		// still writes the listing file and reports the n errors.
+		error_num = error_limit;
+		cerr << "Error limit of " << error_limit << " reached. Compilation aborted." << endl;
+		throw lille_exception("");
 	}
 }
 
@@ -320,10 +332,37 @@ void error_handler::generate_listing()
 
 	if (listing_required)
 	{
-		// GENERATE THE LISTING FILE.
-
-		// INSERT CODE HERE.
-		
+		// Every source line is written with its line number. Errors recorded for
+		// that line follow it, each pointing at its position. Comments are part
+		// of the source lines, so the final comment of a program is listed too.
+		listing_file.open(listing_filename);
+		source_file.clear();
+		source_file.seekg(0);
+		while (getline(source_file, source_line))
+		{
+			listing_file << setw(no_width) << line_number << setw(space) << " " << source_line << endl;
+			for (error_this_line = err_list; error_this_line != NULL; error_this_line = error_this_line->next)
+			{
+				if (error_this_line->line_no != line_number) continue;
+				enter_loop = true;
+				err_count++;
+				listing_file << setw(no_width) << "****" << " ";
+				if (error_this_line->pos_no >= 0)
+					listing_file << string(error_this_line->pos_no, ' ') << "^ ";
+				listing_file << error_this_line->message << endl;
+			}
+			line_number++;
+		}
+		// Errors reported at end of file (for example at EOF) have no source line.
+		for (error_this_line = err_list; error_this_line != NULL; error_this_line = error_this_line->next)
+			if (error_this_line->line_no >= line_number)
+			{
+				enter_loop = true;
+				err_count++;
+				listing_file << setw(no_width) << "****" << " " << error_this_line->message << endl;
+			}
+		listing_file << endl << (enter_loop ? to_string(err_count) : string("0")) << " error(s) found." << endl;
+		listing_file.close();
 	}
 	// else do nothing since no listing file name was provided.
 }
