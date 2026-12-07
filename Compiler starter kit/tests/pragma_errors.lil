@@ -1,0 +1,16 @@
+-- EXPECTED: exactly 7 lexical errors, ONE per bad pragma on lines 6 to 12,
+-- and no syntax or semantic errors.
+-- Shlok Jain, CSC-4510: each malformed pragma reports one error and is skipped.
+program pragmas is
+  x : integer;
+  pragma error_limit;           -- 20 a left parenthesis is expected
+  pragma error_limit(abc);      -- 71 ERROR_LIMIT needs a number
+  pragma trace(5);              -- 72 TRACE needs a variable name
+  pragma debug(maybe);          -- 73 DEBUG needs ON or OFF
+  pragma optimise(on);          -- 70 not a pragma name
+  pragma trace(nothere);        -- 81 traced variable must be declared and in scope
+  pragma trace(pragmas);        -- 72 a program name is not a variable
+begin
+  x := 1;
+  writeln x;
+end pragmas;

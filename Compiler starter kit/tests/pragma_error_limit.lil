@@ -1,0 +1,10 @@
+-- EXPECTED: exactly 2 errors reported, then compilation aborted (error_limit(2)).
+-- Shlok Jain, CSC-4510: the four undeclared names would give 4 errors without the pragma.
+program limit is
+  pragma error_limit(2);
+begin
+  a := 1;
+  b := 2;
+  c := 3;
+  d := 4;
+end limit;
