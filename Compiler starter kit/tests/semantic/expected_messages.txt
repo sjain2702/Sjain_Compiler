@@ -27,3 +27,5 @@
 126 Only constants may have declaration initializers.
 
 86 Integer or real variable expected.
+
+84 Integer, real, or string expression expected.
