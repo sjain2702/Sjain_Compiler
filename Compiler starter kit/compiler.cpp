@@ -34,6 +34,8 @@
  *   NO lexical, syntax or semantic error was found; otherwise no code file is
  *   produced, and an old one with the same name is removed, so the PAL code
  *   of an invalid program is never presented as executable output.
+ *   Every way compilation can fail (errors found, error_limit reached, or an
+ *   exception) removes the code file through remove_code_file().
  *
  * Written using C++20.
  *         g++ -std=c++20 -o lille compiler.ccp
@@ -85,6 +87,14 @@ scanner* scan;									// scanner object
 //parser* parse;									// parser object
 id_table* id_tab = NULL;								// symbol table object
 code_gen* code = NULL;							// code generator
+
+// Remove this compilation's PAL file. Called on every failed compilation so
+// that an older .pal file with the same name is never mistaken for the output
+// of a program that did not compile. A missing file is not an error.
+void remove_code_file() {
+	std::error_code ignored;
+	filesystem::remove(code_filename, ignored);
+}
 
 bool process_command_line(int argc, char *argv[]) {
 	// Process the command line and identify flags that are set and any filenames provided.
@@ -248,8 +258,7 @@ bool process_command_line(int argc, char *argv[]) {
 				else
 					cerr << "Could not write the PAL code file " << code_filename << "." << endl;
 			} else {
-				std::error_code ignored;
-				filesystem::remove(code_filename, ignored);   // never leave stale PAL code behind
+				remove_code_file();   // never leave stale PAL code behind
 				cout << "No PAL code generated because errors were found." << endl;
 			}
 
@@ -264,6 +273,7 @@ bool process_command_line(int argc, char *argv[]) {
 		}
 		catch (lille_exception &e)
 		{
+			remove_code_file();   // no PAL code for a compilation that did not finish
 			if (string(e.what()).length() > 0)
 				cerr << "Exception: " << e.what() << endl;
 			else if (err != NULL)
@@ -272,20 +282,26 @@ bool process_command_line(int argc, char *argv[]) {
 				// The listing file must still be produced.
  				if (listing_required)
 					err->generate_listing();
-				std::error_code ignored;
-				filesystem::remove(code_filename, ignored);   // no PAL code for an aborted compilation
 				cout << "Compilation aborted with " << err->error_count() << " errors found." << endl;
 			}
 			return 1;
 		}
 		catch (exception &e)
 		{
+			remove_code_file();
 			cerr << "Exception: " << e.what() << endl;
 			return 1;
 		}
 		catch (const string &msg)    // the starter error_handler throws plain strings
 		{
+			remove_code_file();
 			cerr << "Exception: " << msg << endl;
+			return 1;
+		}
+		catch (...)                  // anything else: still no stale PAL code
+		{
+			remove_code_file();
+			cerr << "Exception: compilation stopped unexpectedly." << endl;
 			return 1;
 		}
 
