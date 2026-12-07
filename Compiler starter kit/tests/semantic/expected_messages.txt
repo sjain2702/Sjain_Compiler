@@ -25,3 +25,5 @@
 123 Functions can only have value parameters.
 
 126 Only constants may have declaration initializers.
+
+86 Integer or real variable expected.
