@@ -11,6 +11,8 @@
  * Error Recovery phase: exponents no longer have a digit-count limit. A number is
  * rejected only when its VALUE does not fit (66 for reals, 68 for integers), and a
  * missing exponent sign gets its own message (127).
+ * Completed Compiler: parse_pragma() implements error_limit, trace, untrace
+ * and debug(on/off), and a malformed pragma reports one error, not a chain.
  */
 
 
@@ -825,89 +827,74 @@ void scanner::scan_special_symbol()
 
 void scanner::parse_pragma()
 {
-// parse the pragma identified by the scanner.
+	// Shlok Jain, CSC-4510 (Completed Compiler): pragma semantics.
+	//   <pragma> ::= pragma <pragma_name> ( <digit_seq> | <ident> ) ;
+	//   error_limit(n)  report at most n errors, then abort compilation
+	//   trace(v)        mark variable v as traced (v must be declared and in scope)
+	//   untrace(v)      clear that mark (same rule for v)
+	//   debug(on|off)   trace all variables on / off
+	// Pragmas are handled here, in the scanner; the parser never sees them.
+	// A malformed pragma reports ONE error and skips to its ';', so a single
+	// mistake cannot produce a chain of follow-on errors.
+	//
+	// On entry the PRAGMA keyword has been read. Each get_token() call below
+	// reads the next token into current_token; the get_token() that consumes
+	// the final ';' leaves the token AFTER the pragma for the parser.
 
-    
-    // NOTE. YOU WILL NEED TO RETURN TO THIS CODE ONCE THE PARSER AND SYMBOL TABLE
-    // ARE WRITTEN IN ORDER TO IMPLEMENT THE FUNCTIONALITY OF PRAGMAS.
-    
-	string pragma_name = "";
-
-	get_token();	// consume the pragma keyword
-	if (current_symbol->get_sym() == symbol::identifier)
+	auto sym_now = [&]() { return current_token->get_sym(); };
+	auto skip_rest = [&](int err_no)
 	{
-		pragma_name = current_identifier_name;;
-		if ((pragma_name != "ERROR_LIMIT")
-				and (pragma_name != "TRACE")
-				and (pragma_name != "UNTRACE")
-				and (pragma_name != "DEBUG"))
-			error->flag(current_line_number, current_pos_on_line, 70);		// Illegal pragma name
-	}
-	else
-		error->flag(current_line_number, current_pos_on_line, 69);  	// Malformed pragma.
-	get_token();	// consume pragma name
-	// check to see if arguments are provided to the pragma
-	if (current_symbol->get_sym() == symbol::left_paren_sym)
-		get_token();	// consume left paren
-		// C++ does not support the use of a switch statement on strings.
-	else
-		error->flag(current_line_number, current_pos_on_line, 20);	// pragmas have arguments so a left paren is expected.
+		error->flag(current_token->get_line_number(), current_token->get_pos_on_line(), err_no);
+		while ((sym_now() != symbol::semicolon_sym) and (sym_now() != symbol::end_of_program))
+			get_token();
+		if (sym_now() == symbol::semicolon_sym)
+			get_token();		// consume the ';' that ends the bad pragma
+	};
 
+	get_token();				// the pragma name
+	if (sym_now() != symbol::identifier)
+		return skip_rest(69);					// Malformed pragma.
+	const string pragma_name = current_token->get_identifier_value();
+	if ((pragma_name != "ERROR_LIMIT") and (pragma_name != "TRACE")
+			and (pragma_name != "UNTRACE") and (pragma_name != "DEBUG"))
+		return skip_rest(70);					// Illegal pragma name.
+
+	get_token();				// every pragma takes one argument in parentheses
+	if (sym_now() != symbol::left_paren_sym)
+		return skip_rest(20);					// A left parenthesis is expected.
+
+	get_token();				// the argument
+	token* argument = current_token;
+	if ((pragma_name == "ERROR_LIMIT") and (sym_now() != symbol::integer))
+		return skip_rest(71);					// ERROR_LIMIT requires a numeric argument.
+	if (((pragma_name == "TRACE") or (pragma_name == "UNTRACE")) and (sym_now() != symbol::identifier))
+		return skip_rest(72);					// TRACE / UNTRACE require a variable name.
+	if ((pragma_name == "DEBUG") and ((sym_now() != symbol::identifier)
+			or ((argument->get_identifier_value() != "ON") and (argument->get_identifier_value() != "OFF"))))
+		return skip_rest(73);					// DEBUG requires ON or OFF.
+
+	get_token();
+	if (sym_now() != symbol::right_paren_sym)
+		return skip_rest(21);					// A right parenthesis is expected.
+
+	// The pragma is well formed: apply it.
 	if (pragma_name == "ERROR_LIMIT")
+		error->set_error_limit(argument->get_integer_value());
+	else if ((pragma_name == "TRACE") or (pragma_name == "UNTRACE"))
 	{
-		if (current_symbol->get_sym() == symbol::integer)
-        {
-			// INSERT CODE HERE
-        }
-		else
-			error->flag(current_line_number, current_pos_on_line, 71);	// pragma ERROR_LIMIT requires a numeric argument.
+		// v must already be declared and in scope (lille handout, pragmas).
+		int result = id_tab->set_trace(argument->get_identifier_value(), pragma_name == "TRACE");
+		if (result != 0)
+			error->flag(argument->get_line_number(), argument->get_pos_on_line(), result);
 	}
-	else if (pragma_name == "TRACE")
-	{
-		if (current_symbol->get_sym() == symbol::identifier)
-			// Turn on tracing flag in the symbol table for this identifier.
-			// Do not generate an error if the identifier is not present!
-		{
-            // INSERT CODE HERE
-		}
-		else
-			error->flag(current_line_number, current_pos_on_line, 72);	// pragma TRACE requires a variable name.
-	}
-	else if (pragma_name == "UNTRACE")
-	{
-		if (current_symbol->get_sym() == symbol::identifier)
-            // Turn off tracing flag in the symbol table for this identifier.
-            // Do not generate an error if the identifier is not present!
-        {
-            // INSERT CODE HERE
-        }
-		else
-			error->flag(current_line_number, current_pos_on_line, 72);	// pragma UNTRACE requires a variable name.
-	}
-	else if (pragma_name == "DEBUG")
-	{
-		if (current_symbol->get_sym() == symbol::identifier)
-		{
-			// INSERT CODE HERE
-            // pragma DEBUG requires either ON or OFF as the argument.
-		}
-		else
-			error->flag(current_line_number, current_pos_on_line, 72);	// pragma TRACE requires a variable name.
-	}
-	else
-	{
-		// Already generated an error message about an illegal pragma name
-	}
-	get_token();	// consume the argument
-	if (current_symbol->get_sym() == symbol:: right_paren_sym)
-		get_token();		// consume right paren
-	else
-		error->flag(current_line_number, current_pos_on_line, 21);	// Right paren expected
-	if (current_symbol->get_sym() == symbol::semicolon_sym)
-			get_token();		// consume semicolon
-	else
-		error->flag(current_line_number, current_pos_on_line, 5);	// semicolon expected
+	else	// DEBUG
+		id_tab->set_trace_all(argument->get_identifier_value() == "ON");
 
+	get_token();
+	if (sym_now() == symbol::semicolon_sym)
+		get_token();			// consume ';'  -> current_token is the token after the pragma
+	else
+		error->flag(current_token->get_line_number(), current_token->get_pos_on_line(), 5);	// ';' expected
 }
 
 
