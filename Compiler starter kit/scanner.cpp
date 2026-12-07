@@ -7,8 +7,7 @@
  *
  * Student : Shlok Jain
  * Course  : CSC-4510
- * Scanner phase work (literal/number diagnostics etc.); unchanged by the Semantic
- * Analysis phase, which is integrated through the parser and id_table.
+ * Scanner phase work (literal/number diagnostics etc.), unchanged by the Semantic Analysis phase, which is integrated through the parser and id_table.
  */
 
 
@@ -763,9 +762,18 @@ void scanner::scan_special_symbol()
 			current_symbol = new symbol(symbol::range_sym);
 			get_char();
 		}
+		else if (following_char() >= '0' && following_char() <= '9')
+		{
+			// Keep the malformed decimal together and supply the same real
+			// placeholder used for other malformed real literals.
+			error->flag(current_line_number, current_pos_on_line, 66);
+			get_char();
+			while (following_char() >= '0' && following_char() <= '9') get_char();
+			current_real_value = 0.0;
+			current_symbol = new symbol(symbol::real_num);
+		}
 		else
 		{
-			// illegal symbol
 			current_symbol = new symbol(symbol::nul);
 			error->flag(current_line_number, current_pos_on_line, 22);	// Expected a range token.
 		}
