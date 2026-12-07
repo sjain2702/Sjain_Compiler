@@ -8,6 +8,8 @@
  * Error Recovery phase: grammar-based FIRST/FOLLOW synchronization,
  * EOF-safe token advancement, and construct context restoration.
  * AI-assisted implementation; review and attribution per course syllabus.
+ * Completed Compiler: modifiable() decides whether a variable or parameter
+ * may be assigned, read into, or passed to a REF formal.
  * Description of modifications (Semantic Analysis phase):
  *   Semantic checking is performed during parsing ("syntax-directed").  Each
  *   expression parse function leaves the type of the expression it parsed in
@@ -70,6 +72,7 @@ private:
 	 lille_type::lille_ty arithmetic_result(token* op, lille_type::lille_ty l, lille_type::lille_ty r);
 	 void require_boolean(token* where);
 	 void check_call(token* name, const actual_params& actuals);
+	 bool modifiable(lille_kind kind) const;   // assignable / readable-into / REF-actual?
 
 	 // Scanner interface helpers
 	 bool have(symbol::symbol_type s) const;
