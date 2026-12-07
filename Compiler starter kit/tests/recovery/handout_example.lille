@@ -1,0 +1,5 @@
+program p -- A program that does something
+is --- another comment
+begin a -- an (undeclared) variable
+:= 3 end;
+-- a final comment
