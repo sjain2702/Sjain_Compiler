@@ -1,0 +1,7 @@
+-- EXPECT: 128
+-- Shlok Jain, CSC-4510: relational operators take ARITH or BOOLEAN operands only.
+program t is s : string;
+begin
+  s := "a";
+  if s = "a" then writeln "same"; end if;
+end t;

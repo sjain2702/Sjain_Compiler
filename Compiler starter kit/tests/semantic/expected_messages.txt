@@ -29,3 +29,4 @@
 86 Integer or real variable expected.
 
 84 Integer, real, or string expression expected.
+128 Strings cannot be compared; relational operators need integer, real or boolean operands.
