@@ -1,4 +1,4 @@
-# Lille Compiler – Completed Compiler Project (CSC-4510)
+# Lille Compiler – Completed Compiler with Code Generation (CSC-4510)
 
 Student: **Shlok Jain**
 
@@ -12,6 +12,9 @@ The completed Lille compiler integrates all four required compiler components:
 * Parser – recursive-descent parsing based on the Lille grammar.
 * Semantic Analysis – syntax-directed static semantic checking and scope management.
 * Error Recovery – Scheme 2 using grammar-based FIRST and FOLLOW sets.
+* Code Generation (optional bonus) – PAL code for the PAL machine interpreter. See [Code generation](#code-generation-optional-bonus).
+
+The required compiler, before code generation was added, is preserved at commit `e9f4ef5` ("Document lille handout rules and new tests in README").
 
 ## Build and run
 
@@ -23,8 +26,8 @@ make
 make test
 ```
 
-* `make` builds the compiler executable.
-* `make test` runs the automated regression suite (`tests/run_tests.sh`).
+* `make` builds the compiler executable and the PAL machine (`./pal`, from `../PAL`).
+* `make test` runs the automated regression suite (`tests/run_tests.sh`), including the code generation tests.
 * Debugging mode is disabled for the final submission. Required error messages and symbol-table output remain enabled.
 
 ## Symbol table = array of BSTs (`id_table.h/.cpp`)
@@ -185,6 +188,56 @@ The `tests/recovery/` directory contains additional tests for Scheme 2.
 ./compiler tests/recovery/mixed.lille
 ```
 
+## Code generation (optional bonus)
+
+### Compile and run a program
+
+```bash
+cd "Compiler starter kit"
+make
+./compiler tests/codegen/cg03_loops.lille      # writes tests/codegen/cg03_loops.pal
+./pal tests/codegen/cg03_loops.pal             # runs it on the PAL machine (type 3 and 7 when asked)
+```
+
+* The PAL file is named after the source file (`x.lille` gives `x.pal`), or use `-o name.pal`.
+* The PAL file is written **only when there are no lexical, syntax or semantic errors**. Otherwise the compiler prints `No PAL code generated because errors were found.` and removes an old PAL file of the same name, so PAL code from an invalid program is never presented as executable output.
+* Running `./compiler program4` writes `program4.pal` over the provided reference file in this folder; the reference copies are also in `../PAL`.
+
+### How it works
+
+* **One pass.** The parser drives the generator (syntax-directed translation). As soon as a construct has been parsed and type checked, the parser emits its PAL instructions through `code_gen` (`code_gen.h/.cpp`). Look for comments starting with `PAL:` in `parser.cpp`.
+* **`code_gen`** stores the instructions, returns each instruction's address, back-patches forward jumps (`patch`) and writes the `.pal` file. Addresses 1 to 13 are the jump over the predefined functions and their code, the same as in the sample `.pal` files.
+* **Symbol table.** Every entry also records its run-time location (`id_table::set_location` / `location`): frame level and displacement for variables and parameters, frame level of the body and code address for procedures and functions.
+* **Frames.** The main program is frame level 1, a routine declared in it level 2, and so on. Parameters take displacements 0, 1, ...; then local variables; then FOR-loop cells. A variable is reached with `LDV/STO (current level - its level) displacement`.
+* **Constants** take no storage; their value is put straight into the code (`LCI`, `LCR`, `LCS`, or `OPR 17/18`).
+* **Expressions** are emitted in postfix order: left operand, right operand, then `OPR`. If one operand is real and the other integer, the integer is converted with `OPR 25` (PAL needs both operands of the same type).
+* **Assignment**: expression, then `STO`. A REF parameter holds an address, so it is written with `LDV` + `STI` and read with `LDV` + `LDI`.
+* **Calls**: `MST` (level difference to the routine's declaration), the actuals (a value, or an address with `LDA` for a REF formal), then `CAL`. Procedures end with `OPR 0`, functions return with `OPR 1`.
+* **IF / WHILE / LOOP / FOR / EXIT** use `JIF` and `JMP` with back-patched addresses. The PAL machine's `JIF` does not pop the condition, so the generator drops it (`OPR 24`) on both paths; without that, a long loop would overflow the PAL stack.
+* **FOR** keeps its counter and final value in two cells of the current frame, tests `<=` (or `>=` for REVERSE), and steps by 1.
+
+### Code generation tests (`tests/codegen`)
+
+| Test | What it covers |
+|---|---|
+| `cg01_expressions` | arithmetic and precedence, unary minus, `**`, integer/real mixing, constants, `&`, the four predefined functions |
+| `cg02_conditions` | relational operators, `and`/`or`/`not`, `odd`, `in`, boolean variables and constants, IF / ELSIF / ELSE |
+| `cg03_loops` | WHILE, LOOP with EXIT WHEN, FOR and FOR REVERSE with variable bounds, nested loops, EXIT from FOR, a 5000-iteration loop |
+| `cg04_procedures` | VALUE and REF parameters, nested procedures using outer variables, REF passed on to REF, READ into a REF parameter, RETURN from a procedure |
+| `cg05_functions` | recursion (`fact`, `fib`), a function without parameters, real results from integer expressions, nested calls, RETURN inside a loop |
+| `cg06_rejected` | a program with a semantic error: no PAL file may be written |
+
+`make test` compiles each test, runs the PAL on the PAL machine with the `.in` file as input, and compares the output with the `.expected` file. It also checks that the PAL generated for `program1` to `program9` produces exactly the same output as the provided reference `.pal` files.
+
+### Known limitations of code generation
+
+* PAL strings are delimited by single quotes and cannot contain one, so a `'` in a Lille string is replaced by a backquote (the compiler prints a warning).
+* The PAL machine compares only integers, reals and booleans, so comparing two strings compiles but stops with a PAL run-time error.
+* `and` and `or` evaluate both operands (no short-circuit evaluation).
+* `eof` becomes true only once the PAL machine has tried to read past the end of the input. A `while not eof loop read x; ... end loop` therefore works when the input does not end with a newline; with a final newline the last value is processed twice.
+* The pragmas `trace` and `debug` are recognised by the compiler but do not produce run-time tracing code.
+* If a function reaches its end without RETURN (possible only when every RETURN is inside a branch), the program stops with a run-time message.
+
 ## Development history
 
 The compiler was developed incrementally through the following stages:
@@ -197,6 +250,7 @@ The compiler was developed incrementally through the following stages:
 6. Scheme 2 error recovery using FIRST and FOLLOW sets.
 7. Additional error recovery test cases.
 8. Automated regression testing and final documentation.
+9. Code generation (bonus): `code_gen` class, run-time locations in the symbol table, PAL generation in the parser, code generation tests.
 
 ## Assumptions and limitations
 
@@ -204,10 +258,11 @@ The compiler was developed incrementally through the following stages:
 * FOR loop variables are read-only (error 85 on assignment), following the wording of error 85.
 * Syntax recovery attempts to preserve subsequent valid constructs; perfect recovery from every malformed token sequence is not guaranteed.
 * Advanced semantic error recovery is outside the required project scope.
-* Optional PAL code generation is not part of this required compiler submission.
+* Code generation limitations are listed in [Known limitations of code generation](#known-limitations-of-code-generation).
 
 ## Acknowledgements
 
 * CSC-4510 Compiler Starter Code.
 * Lille grammar and static semantics documentation.
-* Course lectures on Scanner, Parser, FIRST and FOLLOW sets, Semantic Analysis, and Error Detection and Recovery.
+* Course lectures on Scanner, Parser, FIRST and FOLLOW sets, Semantic Analysis, Error Detection and Recovery, and Code Generation.
+* The PAL machine interpreter and sample PAL programs (`PAL/`), unchanged.
