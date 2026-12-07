@@ -1,0 +1,11 @@
+-- Shlok Jain, CSC-4510. Exercise scanner, loop recovery and I/O type checks.
+program feedback_mixed is
+  text : string;
+begin
+  writeln .9;
+  while true
+    null;
+  end loop;
+  read text;
+  writeln true;
+end feedback_mixed;
