@@ -282,40 +282,61 @@ void parser::parse_declaration() {
 		expect(symbol::semicolon_sym);
 		return;
 	}
-	// Variable / constant declaration:  id-list : [CONSTANT] type [:= literal] ;
-	bool is_constant = false;
+	// Variable / constant declaration: id-list : [CONSTANT] type [:= literal] ;
+	const unsigned before = syntax_count;
 	parse_identifier_list();
 	expect(symbol::colon_sym);
-	if (have(symbol::constant_sym)) { is_constant = true; advance(); }
+	const bool is_constant = have(symbol::constant_sym);
+	if (is_constant) advance();
 	parse_type();
-	for (token* name : declared_tokens) {
-		if (!ids->insert(name->get_identifier_value(), lille_type(declared_type), lille_kind(is_constant ? lille_kind::constant : lille_kind::variable), name->get_line_number(), name->get_pos_on_line())) semantic_error(name, 82);
-	}
+
+	token* literal = nullptr;
+	bool invalid_sign = false;
+	string value;
 	if (have(symbol::becomes_sym)) {
 		advance();
-		string sign;
-		token* sign_token = current;
-		if (have(symbol::plus_sym) || have(symbol::minus_sym)) { sign = have(symbol::minus_sym) ? "-" : ""; advance(); }
-		token* literal = current;
-		if (have(symbol::integer) || have(symbol::real_num) || have(symbol::strng) || have(symbol::true_sym) || have(symbol::false_sym)) {
-			if (!sign.empty() || sign_token != literal) {
-				// a sign is only meaningful on a numeric literal
-				if (token_type(literal) != lille_type::type_integer && token_type(literal) != lille_type::type_real) semantic_error(literal, 111);
-			}
-			if (!compatible(declared_type, token_type(literal))) semantic_error(literal, 111);   // initial value must match declared type
-			string value;
-			if (literal->get_sym() == symbol::integer) value = to_string(literal->get_integer_value());
-			else if (literal->get_sym() == symbol::real_num) value = to_string(literal->get_real_value());
-			else if (literal->get_sym() == symbol::strng) value = literal->get_string_value();
-			else value = literal->get_sym() == symbol::true_sym ? "TRUE" : "FALSE";
-			value = sign + value;
-			for (token* name : declared_tokens) ids->set_value(name->get_identifier_value(), value);
-			advance();
+		const bool has_sign = have(symbol::plus_sym) || have(symbol::minus_sym);
+		const bool negative = have(symbol::minus_sym);
+		if (has_sign) advance();
+
+		literal = current;
+		switch (literal->get_sym()) {
+		case symbol::integer: value = to_string(literal->get_integer_value()); break;
+		case symbol::real_num: value = to_string(literal->get_real_value()); break;
+		case symbol::strng: value = literal->get_string_value(); break;
+		case symbol::true_sym: value = "TRUE"; break;
+		case symbol::false_sym: value = "FALSE"; break;
+		default:
+			syntax_error("expected a number, string, or boolean constant");
+			throw abandon_construct{};
 		}
-		else { syntax_error("expected a number, string, or boolean constant"); throw abandon_construct{}; }
+		invalid_sign = has_sign && !is_numeric(token_type(literal));
+		if (negative) value = "-" + value;
+		advance();
 	}
-	else if (is_constant) semantic_error(current, 110);       // a constant must be given a value
+
+	token* terminator = current;
 	expect(symbol::semicolon_sym);
+	if (syntax_count != before) return;
+
+	// Add names only after parsing the declaration. A duplicate must leave
+	// the original entry and its initializer intact.
+	for (token* name : declared_tokens) {
+		if (!ids->insert(name->get_identifier_value(), lille_type(declared_type),
+		                 lille_kind(is_constant ? lille_kind::constant : lille_kind::variable),
+		                 name->get_line_number(), name->get_pos_on_line())) {
+			semantic_error(name, 82);
+			continue;
+		}
+		if (literal) ids->set_value(name->get_identifier_value(), value);
+	}
+
+	if (literal) {
+		if (invalid_sign || !compatible(declared_type, token_type(literal)))
+			semantic_error(literal, 111);
+	} else if (is_constant) {
+		semantic_error(terminator, 110);
+	}
 }
 
 void parser::parse_identifier_list() {
