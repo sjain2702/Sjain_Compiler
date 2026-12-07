@@ -17,7 +17,7 @@ bad() { echo "FAIL: $1"; fail=$((fail+1)); }
 
 # ---- 1. lexical regressions -------------------------------------------------
 out=$(./compiler tests/literal_regressions.lil 2>&1)
-[ "$(printf '%s\n' "$out" | grep -c '^Lexical error (')" -eq 4 ] || bad "literal regressions (expected 4 lexical diagnostics)"
+[ "$(printf '%s\n' "$out" | grep -c '^Lexical error (')" -eq 5 ] || bad "literal regressions (expected 5 lexical diagnostics)"
 printf '%s\n' "$out" | grep -q 'range symbol' && bad "malformed number misreported as range symbol"
 printf '%s\n' "$out" | grep -Fq ': Empty string literals are not allowed in Lille.' || bad "missing empty string diagnostic"
 echo "lexical regressions checked"
