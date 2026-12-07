@@ -254,10 +254,7 @@ void parser::parse_declaration() {
 		token* routine = current;
 		expect(symbol::identifier);
 		lille_type::lille_ty result = function ? lille_type::type_unknown : lille_type::type_proc;
-		// The routine's name is declared in the ENCLOSING scope (before its
-		// parameters are read, so the routine may call itself recursively).
-		bool inserted = ids->insert(routine->get_identifier_value(), lille_type(function ? lille_type::type_func : lille_type::type_proc), lille_kind(lille_kind::unknown), routine->get_line_number(), routine->get_pos_on_line());
-		if (!inserted) semantic_error(routine, 82);
+		const unsigned before_header = syntax_count;
 		formal_types.clear(); formal_modes.clear(); pending_parameters.clear();
 		parsing_function_params = function;
 		if (have(symbol::left_paren_sym)) {
@@ -267,18 +264,42 @@ void parser::parse_declaration() {
 		}
 		parsing_function_params = false;
 		if (function) {
-			expect(symbol::return_sym); parse_type(); result = declared_type;
-			if (inserted) ids->set_return_type(routine->get_identifier_value(), result);
+			expect(symbol::return_sym);
+			parse_type();
+			result = declared_type;
 		}
-		if (inserted) ids->set_signature(routine->get_identifier_value(), formal_types, formal_modes);
 		expect(symbol::is_sym);
+
+		// A valid header is visible during the body so recursion can resolve
+		// the routine and check its signature.
+		const string name = routine->get_identifier_value();
+		const int enclosing_scope = ids->scope_level();
+		const bool valid_header = syntax_count == before_header;
+		const bool inserted = valid_header &&
+			ids->insert(name, lille_type(function ? lille_type::type_func : lille_type::type_proc),
+			            lille_kind(lille_kind::unknown), routine->get_line_number(), routine->get_pos_on_line());
+		if (valid_header && !inserted) semantic_error(routine, 82);
+		if (inserted) {
+			if (function) ids->set_return_type(name, result);
+			ids->set_signature(name, formal_types, formal_modes);
+		}
+
 		return_types.push_back(function ? result : lille_type::type_unknown);
 		function_has_return.push_back(false);
-		parse_block(routine);
+		try {
+			parse_block(routine);
+		} catch (const abandon_construct&) {
+			// Discard interrupted body scopes before removing the routine
+			// from its enclosing scope. A duplicate still belongs to the
+			// original declaration and must not be removed.
+			while (ids->scope_level() > enclosing_scope) ids->exit_scope(false);
+			if (inserted) ids->remove_from_current_scope(name);
+			throw;
+		}
 		bool has_return = function_has_return.back();
 		function_has_return.pop_back();
 		return_types.pop_back();
-		if (function && !has_return) semantic_error(routine, 109);   // a function needs a RETURN
+		if (valid_header && function && !has_return) semantic_error(routine, 109);
 		expect(symbol::semicolon_sym);
 		return;
 	}
