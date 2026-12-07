@@ -1,0 +1,9 @@
+-- Shlok Jain, CSC-4510: missing colon in a variable declaration.
+program missingcolon is
+  x integer;
+  y : integer;
+begin
+  y := 2;
+  x := y;
+  writeln x;
+end missingcolon;
