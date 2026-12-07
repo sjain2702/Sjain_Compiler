@@ -25,6 +25,8 @@
  *   main() now also catches the plain string exceptions thrown by the starter
  *   error_handler (for example, a missing source file), so the compiler
  *   reports the problem and exits cleanly instead of aborting.
+ *   When pragma error_limit(n) aborts compilation, the listing file is still
+ *   produced and the n reported errors are counted.
  *
  * Written using C++20.
  *         g++ -std=c++20 -o lille compiler.ccp
@@ -243,6 +245,14 @@ bool process_command_line(int argc, char *argv[]) {
 		{
 			if (string(e.what()).length() > 0)
 				cerr << "Exception: " << e.what() << endl;
+			else if (err != NULL)
+			{
+				// Empty message: pragma error_limit(n) stopped compilation.
+				// The listing file must still be produced.
+				if (listing_required)
+					err->generate_listing();
+				cout << "Compilation aborted with " << err->error_count() << " errors found." << endl;
+			}
 			return 1;
 		}
 		catch (exception &e)
