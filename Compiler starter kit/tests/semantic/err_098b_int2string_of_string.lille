@@ -1,0 +1,7 @@
+-- EXPECT: 98
+-- Shlok Jain, CSC-4510: the predefined functions take an ARITH argument only.
+program t is
+  s : string;
+begin
+  s := int2string("12");
+end t;

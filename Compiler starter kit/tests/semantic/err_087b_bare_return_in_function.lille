@@ -1,0 +1,12 @@
+-- EXPECT: 87
+-- Shlok Jain, CSC-4510: a function must return a value. "return;" is reported
+-- once (87), without a second "no return statement" error (109).
+program t is
+  i : integer;
+  function f return integer is
+  begin
+    return;
+  end f;
+begin
+  i := f;
+end t;

@@ -1,0 +1,6 @@
+-- EXPECT: 88
+-- Shlok Jain, CSC-4510: "return;" is allowed in the main program (lille static
+-- semantics (e)), but returning a VALUE from the main program is not.
+program t is begin
+  return 1;
+end t;

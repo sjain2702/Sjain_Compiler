@@ -1,0 +1,12 @@
+-- EXPECT: 85
+-- Shlok Jain, CSC-4510: function parameters are read-only (lille dynamic semantics (r)).
+program t is
+  i : integer;
+  function f(n : value integer) return integer is
+  begin
+    n := n + 1;
+    return n;
+  end f;
+begin
+  i := f(1);
+end t;

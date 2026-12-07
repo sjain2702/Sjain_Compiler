@@ -1,0 +1,36 @@
+-- EXPECTED: 0 errors. Shlok Jain, CSC-4510: rules from the lille handout.
+--   * the four predefined functions, each taking an integer OR real argument
+--   * eof is a BOOLEAN primary
+--   * "return;" in the main program and in a procedure
+--   * a VALUE parameter may be assigned inside a procedure
+--   * pragmas error_limit, trace, untrace and debug with valid arguments
+program handout is
+  pragma error_limit(50);
+  i : integer;
+  r : real;
+  s : string;
+  pragma trace(i);
+  procedure bump(n : value integer) is
+  begin
+    n := n + 1;
+    if n > 10 then return; end if;
+    writeln n;
+  end bump;
+begin
+  pragma debug(on);
+  i := 7;
+  r := int2real(i);
+  r := int2real(2.5);
+  i := real2int(r);
+  i := real2int(3);
+  s := int2string(i) & int2string(r);
+  s := real2string(r) & real2string(i);
+  while not eof loop
+    read i;
+    bump(i);
+  end loop;
+  pragma untrace(i);
+  pragma debug(off);
+  if i = 0 then return; end if;
+  writeln s;
+end handout;
