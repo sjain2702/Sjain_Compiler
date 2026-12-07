@@ -15,6 +15,9 @@
  * (real2int, int2real, int2string, real2string, each taking an ARITH
  * argument), and set_trace / set_trace_all implement pragmas trace, untrace
  * and debug.
+ * Code Generation phase: set_location / location store and find the run-time
+ * address of each identifier; the predefined functions get the code
+ * addresses used by code_gen (2, 5, 8 and 11).
  * Description of modifications:
  *   Implements the symbol table as an array of BSTs (one BST per scope
  *   level), with insertion, outward-searching lookup, scope entry/exit,
@@ -26,6 +29,7 @@
 #include <iostream>
 #include <iomanip>
 #include "id_table.h"
+#include "code_gen.h"
 
 using namespace std;
 
@@ -169,22 +173,25 @@ lille_type::lille_ty id_table::function_return_type(const string& name) const {
 // scanner, so they are stored in upper case.  All take one VALUE parameter.
 // To add another library routine, add one line to the table below.
 void id_table::declare_builtins() {
-	struct builtin { const char* name; lille_type::lille_ty param; lille_type::lille_ty result; };
+	struct builtin { const char* name; lille_type::lille_ty param; lille_type::lille_ty result; int address; };
 	// The four predefined functions of the lille handout. Each takes one ARITH
 	// (integer or real) argument. The formal is recorded as REAL because an
 	// integer actual is assignment-compatible with a real formal, so both
 	// integer and real arguments are accepted and anything else is rejected.
 	static const builtin library[] = {
-		{ "REAL2INT",    lille_type::type_real, lille_type::type_integer },
-		{ "INT2REAL",    lille_type::type_real, lille_type::type_real    },
-		{ "INT2STRING",  lille_type::type_real, lille_type::type_string  },
-		{ "REAL2STRING", lille_type::type_real, lille_type::type_string  },
+		{ "REAL2INT",    lille_type::type_real, lille_type::type_integer, code_gen::REAL2INT_ADDRESS    },
+		{ "INT2REAL",    lille_type::type_real, lille_type::type_real,    code_gen::INT2REAL_ADDRESS    },
+		{ "INT2STRING",  lille_type::type_real, lille_type::type_string,  code_gen::INT2STRING_ADDRESS  },
+		{ "REAL2STRING", lille_type::type_real, lille_type::type_string,  code_gen::REAL2STRING_ADDRESS },
 	};
 	for (const builtin& b : library) {
 		if (!insert(b.name, lille_type(lille_type::type_func), lille_kind(lille_kind::unknown), 0, 0)) continue;
 		set_signature(b.name, { b.param }, { lille_kind::value_param });
 		set_return_type(b.name, b.result);
 		find_in_scope(roots[current_scope], b.name)->predefined = true;
+		// The predefined functions behave like functions declared at level 0,
+		// so their bodies run at frame level 1.
+		set_location(b.name, 1, b.address);
 	}
 }
 
@@ -273,3 +280,38 @@ int id_table::set_trace(const string& name, bool on) {
 void id_table::set_trace_all(bool on) { trace_all = on; }
 
 bool id_table::tracing_all() const { return trace_all; }
+
+// ---------------------------------------------------------------------------
+// Code generation support
+// ---------------------------------------------------------------------------
+
+// Called right after insert(), so the entry is in the current scope.
+void id_table::set_location(const string& name, int level, int offset) {
+	if (current_scope < 0) return;
+	if (entry* e = find_in_scope(roots[current_scope], name)) { e->level = level; e->offset = offset; }
+}
+
+// Uses the same outward search as lookup(), so the code for a name always
+// refers to the declaration the semantic checks used.
+bool id_table::location(const string& name, int& level, int& offset) const {
+	entry* e = find_visible(name);
+	if (!e) return false;
+	level = e->level;
+	offset = e->offset;
+	return true;
+}
+
+void id_table::set_pal_value(const string& name, const string& value) {
+	if (current_scope < 0) return;
+	if (entry* e = find_in_scope(roots[current_scope], name)) e->pal_value = value;
+}
+
+string id_table::pal_value(const string& name) const {
+	entry* e = find_visible(name);
+	return e ? e->pal_value : "";
+}
+
+bool id_table::is_predefined(const string& name) const {
+	entry* e = find_visible(name);
+	return e && e->predefined;
+}

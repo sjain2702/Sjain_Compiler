@@ -14,6 +14,9 @@
  * int2string, real2string, each taking an ARITH argument).
  *
  * Error Recovery phase: allow abnormal scope cleanup without a normal-exit dump.
+ * Code Generation phase: every entry also records where it lives at run time
+ * (frame level and displacement for data, frame level and code address for
+ * routines) and, for a constant, its value written as a PAL operand.
  * Description of modifications:
  *   The identifier table is implemented as an ARRAY OF BINARY SEARCH
  *   TREES.  roots[k] is the root of the BST holding every identifier
@@ -61,6 +64,13 @@ private:
 		lille_type::lille_ty return_type = lille_type::type_unknown; // functions only
 		bool predefined = false;          // true for built-in library routines
 		bool traced = false;              // set by pragma trace(v), cleared by untrace(v)
+		// Code generation. For a variable, parameter or FOR variable: 'level' is the
+		// frame (routine nesting level, main program = 1) that holds it and 'offset'
+		// its displacement in that frame. For a procedure or function: 'level' is the
+		// frame level of its body and 'offset' the code address of its first instruction.
+		int level = 0;
+		int offset = 0;
+		string pal_value;                 // constants: value as a PAL operand (e.g. -5, 2.5, TRUE)
 		entry(const string& n, lille_type t, lille_kind k, int s, int l, int p, const string& v)
 			: name(n), type(t), kind(k), scope(s), line(l), position(p), value(v) {}
 	};
@@ -101,6 +111,13 @@ public:
 	int set_trace(const string& name, bool on);
 	void set_trace_all(bool on);                // pragma debug(on) / debug(off)
 	bool tracing_all() const;
+
+	// Code generation support.
+	void set_location(const string& name, int level, int offset);         // entry in the CURRENT scope
+	bool location(const string& name, int& level, int& offset) const;     // visible entry
+	void set_pal_value(const string& name, const string& value);          // entry in the CURRENT scope
+	string pal_value(const string& name) const;
+	bool is_predefined(const string& name) const;
 };
 
 #endif /* ID_TABLE_H_ */
