@@ -1,0 +1,6 @@
+-- EXPECT: 126
+program t is
+  x: integer := 1;
+begin
+  x := 2;
+end t;
