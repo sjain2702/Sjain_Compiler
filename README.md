@@ -26,7 +26,7 @@ make
 make test
 ```
 
-* `make` builds the compiler executable and the PAL machine (`./pal`, from `../PAL`).
+* `make` builds the compiler executable and the PAL machine (`./pal`, from `../PAL`). The makefile uses `CXX`, `CXXFLAGS` and `OBJS` variables, and every object file lists all the headers it depends on, so only what changed is rebuilt.
 * `make test` runs the automated regression suite (`tests/run_tests.sh`), including the code generation tests.
 * Debugging mode is disabled for the final submission. Required error messages and symbol-table output remain enabled.
 
@@ -215,6 +215,8 @@ make
 * **Calls**: `MST` (level difference to the routine's declaration), the actuals (a value, or an address with `LDA` for a REF formal), then `CAL`. Procedures end with `OPR 0`, functions return with `OPR 1`.
 * **IF / WHILE / LOOP / FOR / EXIT** use `JIF` and `JMP` with back-patched addresses. The PAL machine's `JIF` does not pop the condition, so the generator drops it (`OPR 24`) on both paths; without that, a long loop would overflow the PAL stack.
 * **FOR** keeps its counter and final value in two cells of the current frame, tests `<=` (or `>=` for REVERSE), and steps by 1.
+* **Pragmas trace and debug.** `pragma trace(v)` makes every assignment to `v` and every READ into `v` that is compiled after it also print `trace: V = value`; `untrace(v)` stops it. `debug(on)` does this for every variable and parameter, and `debug(off)` stops it except for variables named in `trace(v)`. The scanner records the pragma in the symbol table as it reads it, and the parser checks the flag (`id_table::is_traced`) each time it generates a store or a read.
+* **A function that reaches its end without RETURN** writes a run-time error message, raises PAL signal 2 ("no return in function") and stops, as the handout allows: "your compiler is free to delay detection ... until run-time".
 * **Corrections for two PAL machine behaviours.** `OPR 9` (odd) is false for every negative number, so `odd n` is generated as `odd ((n - (n / 2) * 2) ** 2)` in PAL form, which is right for any sign. `OPR 7` (power) ignores a negative exponent, so `x ** e` with a non-literal exponent tests the sign at run time and computes `1 / (x ** -e)` when it is negative.
 
 ### Code generation tests (`tests/codegen`)
@@ -228,6 +230,7 @@ make
 | `cg05_functions` | recursion (`fact`, `fib`), a function without parameters, real results from integer expressions, nested calls, RETURN inside a loop |
 | `cg06_rejected` | a program with a semantic error: no PAL file may be written |
 | `cg07_corrections` | `odd` of negative numbers, `**` with negative exponents (integer and real bases) |
+| `cg08_trace` | `pragma trace`, `untrace`, `debug(on)`, `debug(off)`: traced assignments, READ, a REF parameter, a boolean |
 
 `make test` compiles each test, runs the PAL on the PAL machine with the `.in` file as input, and compares the output with the `.expected` file. It also checks that the PAL generated for `program1` to `program9` produces exactly the same output as the provided reference `.pal` files.
 
@@ -238,7 +241,7 @@ make
 * An integer raised to a negative power uses integer division (`2 ** -2` is `1 / 4` = 0).
 * `and` and `or` evaluate both operands (no short-circuit evaluation).
 * `eof` becomes true only once the PAL machine has tried to read past the end of the input. A `while not eof loop read x; ... end loop` therefore works when the input does not end with a newline; with a final newline the last value is processed twice.
-* The pragmas `trace` and `debug` are recognised by the compiler but do not produce run-time tracing code.
+* Trace output goes to the current output line; if the program has written part of a line, the trace text continues that line.
 * If a function reaches its end without RETURN (possible only when every RETURN is inside a branch), the program stops with a run-time message.
 
 ## Development history
