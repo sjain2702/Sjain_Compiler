@@ -8,6 +8,7 @@
 #   3. Every tests/semantic/ok_*.lille program and every provided sample (program1..9)
 #      must compile with 0 errors AND print the symbol table on each scope exit.
 #   4. Symbol-table printout is checked: scope headings, inorder (alphabetical) names.
+#   5. Scheme 2 recovery, number literals, pragmas and the -l listing file.
 set -u
 cd "$(dirname "$0")/.."
 make clean >/dev/null 2>&1
@@ -119,5 +120,28 @@ for case_name in missing_is missing_colon; do
     printf '%s\n' "$out" | grep -q 'EXITING SCOPE LEVEL 0' || bad "$case_name : did not finish the program"
 done
 echo "header and declaration recovery checked"
+
+# ---- 8. Pragmas, listing file (lille handout: lexical rules (g) and (h)) ------
+out=$(./compiler tests/pragma_errors.lil 2>&1)
+[ "$(printf '%s\n' "$out" | grep -c '^Lexical error (')" -eq 7 ] || bad "pragma_errors : expected exactly 7 lexical errors (one per bad pragma)"
+printf '%s\n' "$out" | grep -q '^\(Syntax\|Semantic\) error (' && bad "pragma_errors : a bad pragma caused a syntax or semantic error"
+for msg in "A left parenthesis (() is expected." "Pragma ERROR_LIMIT requires a numeric argument." "ON or OFF expected." "Illegal pragma name." "Identifier not previously declared." "Variable name expected."; do
+	printf '%s\n' "$out" | grep -Fq ": $msg" || bad "pragma_errors : missing '$msg'"
+done
+out=$(./compiler tests/pragma_error_limit.lil 2>&1)
+[ "$(printf '%s\n' "$out" | grep -c ' error (')" -eq 2 ] || bad "pragma_error_limit : error_limit(2) must stop after 2 errors"
+printf '%s\n' "$out" | grep -q 'Compilation aborted' || bad "pragma_error_limit : compilation was not aborted"
+out=$(./compiler tests/semantic/ok_handout_rules.lille 2>&1)
+printf '%s\n' "$out" | grep -q 'traced' || bad "ok_handout_rules : pragma trace(i) not shown in the symbol table"
+rm -f tests/recovery/mixed.lis
+./compiler -l tests/recovery/mixed.lille >/dev/null 2>&1
+[ -f tests/recovery/mixed.lis ] || bad "listing : -l did not write tests/recovery/mixed.lis"
+grep -q '^   5 ' tests/recovery/mixed.lis 2>/dev/null || bad "listing : numbered source lines missing"
+grep -q '^\*\*\*\*' tests/recovery/mixed.lis 2>/dev/null || bad "listing : errors are not listed under their lines"
+rm -f tests/recovery/mixed.lis
+out=$(./compiler tests/recovery/handout_example.lille 2>&1)
+printf '%s\n' "$out" | grep -q '^Syntax error (line 4' || bad "handout_example : missing ';' before END not reported"
+printf '%s\n' "$out" | grep '^Semantic error (line 3' | grep -Fq "$(semantic_message 81)" || bad "handout_example : undeclared a not reported"
+echo "pragmas and listing checked"
 
 if [ "$fail" -eq 0 ]; then echo "ALL TESTS PASSED"; else echo "$fail TEST(S) FAILED"; exit 1; fi
