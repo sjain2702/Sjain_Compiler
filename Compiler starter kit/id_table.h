@@ -82,6 +82,7 @@ public:
 	void exit_scope(bool normal_exit = true);   // prints on normal exit, then removes the scope
 	int scope_level() const;
 	bool insert(const string& name, lille_type type, lille_kind kind, int line, int position, const string& value = "");
+	void remove_from_current_scope(const string& name);
 	bool contains(const string& name) const;
 	bool lookup(const string& name, lille_type& type, lille_kind& kind) const;
 	void set_signature(const string& name, const vector<lille_type::lille_ty>& types, const vector<lille_kind::lille_knd>& modes);
