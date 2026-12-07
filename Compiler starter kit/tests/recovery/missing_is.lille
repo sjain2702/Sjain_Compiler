@@ -1,0 +1,13 @@
+-- Shlok Jain, CSC-4510: missing IS after a procedure header.
+program missingis is
+  x : integer;
+  procedure setx(n : value integer)
+  begin
+    x := n;
+  end setx;
+  y : integer;
+begin
+  y := 2;
+  setx(y);
+  writeln x;
+end missingis;
