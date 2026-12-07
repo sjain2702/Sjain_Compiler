@@ -11,6 +11,10 @@
  * Course  : CSC-4510
  *
  * Error Recovery phase: distinguish normal scope exit from abandoned constructs.
+ * Completed Compiler: predefined functions now match the lille handout
+ * (real2int, int2real, int2string, real2string, each taking an ARITH
+ * argument), and set_trace / set_trace_all implement pragmas trace, untrace
+ * and debug.
  * Description of modifications:
  *   Implements the symbol table as an array of BSTs (one BST per scope
  *   level), with insertion, outward-searching lookup, scope entry/exit,
@@ -166,11 +170,15 @@ lille_type::lille_ty id_table::function_return_type(const string& name) const {
 // To add another library routine, add one line to the table below.
 void id_table::declare_builtins() {
 	struct builtin { const char* name; lille_type::lille_ty param; lille_type::lille_ty result; };
+	// The four predefined functions of the lille handout. Each takes one ARITH
+	// (integer or real) argument. The formal is recorded as REAL because an
+	// integer actual is assignment-compatible with a real formal, so both
+	// integer and real arguments are accepted and anything else is rejected.
 	static const builtin library[] = {
-		{ "INT2STRING",  lille_type::type_integer, lille_type::type_string  },
-		{ "REAL2STRING", lille_type::type_real,    lille_type::type_string  },
-		{ "STRING2INT",  lille_type::type_string,  lille_type::type_integer },
-		{ "STRING2REAL", lille_type::type_string,  lille_type::type_real    },
+		{ "REAL2INT",    lille_type::type_real, lille_type::type_integer },
+		{ "INT2REAL",    lille_type::type_real, lille_type::type_real    },
+		{ "INT2STRING",  lille_type::type_real, lille_type::type_string  },
+		{ "REAL2STRING", lille_type::type_real, lille_type::type_string  },
 	};
 	for (const builtin& b : library) {
 		if (!insert(b.name, lille_type(lille_type::type_func), lille_kind(lille_kind::unknown), 0, 0)) continue;
@@ -204,12 +212,15 @@ void id_table::print_entry(const entry* e) const {
 			details += " (";
 			for (size_t i = 0; i < e->parameter_types.size(); ++i) {
 				if (i) details += ", ";
-				details += mode_name(e->parameter_modes[i]) + " " + lille_type(e->parameter_types[i]).to_string();
+				// Predefined functions accept any ARITH (integer or real) argument.
+				details += mode_name(e->parameter_modes[i]) + " " +
+					(e->predefined ? string("ARITH") : lille_type(e->parameter_types[i]).to_string());
 			}
 			details += ")";
 		}
 		if (m->type.is_type(lille_type::type_func)) details += "; returns " + lille_type(e->return_type).to_string();
 	}
+	if (e->traced) details += (details.empty() ? "" : "; ") + string("traced");
 	cout << details << endl;
 }
 
@@ -246,3 +257,19 @@ void id_table::dump_id_table(bool dump_all) {
 		print_active_scopes("FULL DUMP");
 	}
 }
+
+// ---- Pragma support (Shlok Jain, CSC-4510) ---------------------------------
+// trace(v) / untrace(v): v must already be declared and in scope, and must be
+// a variable or a parameter (the things whose value can be modified).
+int id_table::set_trace(const string& name, bool on) {
+	entry* found = find_visible(name);
+	if (!found) return 81;
+	if (!found->kind.is_kind(lille_kind::variable) && !found->kind.is_kind(lille_kind::value_param) &&
+	    !found->kind.is_kind(lille_kind::ref_param)) return 72;
+	found->traced = on;
+	return 0;
+}
+
+void id_table::set_trace_all(bool on) { trace_all = on; }
+
+bool id_table::tracing_all() const { return trace_all; }
